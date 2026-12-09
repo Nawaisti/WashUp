@@ -25,7 +25,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, RADIUS, SHADOWS } from '../../src/constants/theme';
 import { WashUpLogo } from '../../src/components/WashUpLogo';
 import { IconSymbol } from '../../src/components/IconSymbol';
-import { supabase, isSupabaseConfigured, saveAuthToken } from '../../src/lib/supabase';
+import { supabase, isSupabaseConfigured } from '../../src/lib/supabase';
+import {
+  triggerLightHaptic,
+  triggerSuccessHaptic,
+  triggerWarningHaptic,
+} from '../../src/utils/deviceAccess';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginScreen() {
   // State utama formulir otentikasi (Modul 4 Codelab 3)
@@ -52,6 +59,11 @@ export default function LoginScreen() {
 
     if (!cleanEmail || !password) {
       setErrorMessage('Silakan masukkan alamat email dan kata sandi Anda.');
+      return;
+    }
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setErrorMessage('Format alamat email tidak valid. Contoh: pelanggan@washup.id');
       return;
     }
 
@@ -91,27 +103,30 @@ export default function LoginScreen() {
         });
 
         if (error) {
+          await triggerWarningHaptic();
           setErrorMessage(error.message);
           return;
         }
 
-        if (data?.session?.access_token) {
-          await saveAuthToken(data.session.access_token);
+        await triggerSuccessHaptic();
+        if (data?.session) {
+          // Penyimpanan token ke expo-secure-store ditangani terpusat oleh AuthContext (onAuthStateChange)
           setSuccessMessage('Pendaftaran berhasil! Mengarahkan ke beranda WashUp...');
         } else {
           setSuccessMessage(
-            'Akun berhasil didaftarkan! Silakan masuk menggunakan email dan kata sandi Anda.'
+            'Akun berhasil didaftarkan! Jika verifikasi email aktif, cek inbox email Anda terlebih dahulu lalu masuk dengan kredensial Anda.'
           );
           setIsRegistering(false);
         }
       } else {
         // MODE MASUK (Sign In)
-        const { data, error } = await supabase.auth.signInWithPassword({
+        const { error } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
 
         if (error) {
+          await triggerWarningHaptic();
           const friendlyError =
             error.message.toLowerCase().includes('invalid login credentials')
               ? 'Kredensial login tidak valid. Periksa kembali email dan kata sandi Anda.'
@@ -120,11 +135,10 @@ export default function LoginScreen() {
           return;
         }
 
-        if (data?.session?.access_token) {
-          await saveAuthToken(data.session.access_token);
-        }
+        await triggerSuccessHaptic();
       }
     } catch (err) {
+      await triggerWarningHaptic();
       const msg =
         err instanceof Error
           ? err.message
@@ -136,6 +150,7 @@ export default function LoginScreen() {
   };
 
   const toggleAuthMode = () => {
+    triggerLightHaptic();
     setIsRegistering((prev) => !prev);
     setErrorMessage(null);
     setSuccessMessage(null);

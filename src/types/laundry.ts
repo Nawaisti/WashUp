@@ -49,6 +49,10 @@ export interface Order {
   userId?: string;
   isCloud?: boolean;
   createdAt?: string;
+  // Modul 5: Metadata Device Access (GPS & Foto Kondisi Cucian)
+  pickupLatitude?: number;
+  pickupLongitude?: number;
+  photoUri?: string;
 }
 
 /**

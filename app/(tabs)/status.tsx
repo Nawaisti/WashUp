@@ -14,6 +14,9 @@ import {
   ScrollView,
   Pressable,
   RefreshControl,
+  Alert,
+  Image,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -25,6 +28,13 @@ import { formatRupiah, evaluateStepState } from '../../src/utils/helpers';
 import { CustomButton } from '../../src/components/CustomButton';
 import { Order } from '../../src/types/laundry';
 import { useOrders } from '../../src/context/OrdersContext';
+import {
+  copyTextToClipboard,
+  triggerErrorHaptic,
+  triggerSelectionHaptic,
+  triggerSuccessHaptic,
+  triggerWarningHaptic,
+} from '../../src/utils/deviceAccess';
 
 // 4 Tahap Pelacakan Pesanan Laundry (Modul 1: Array of Objects)
 const TRACKING_STEPS = [
@@ -36,7 +46,11 @@ const TRACKING_STEPS = [
 
 export default function StatusScreen() {
   const router = useRouter();
-  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
+  const { orderId, newlyCreated, synced } = useLocalSearchParams<{
+    orderId?: string;
+    newlyCreated?: string;
+    synced?: string;
+  }>();
   const {
     orders,
     cloudOrders,
@@ -45,6 +59,7 @@ export default function StatusScreen() {
     isLoadingCloud,
     isMutating,
     cloudError,
+    clearCloudError,
     refreshOrders,
     advanceOrderStatus,
     cancelOrDeleteOrder,
@@ -59,8 +74,11 @@ export default function StatusScreen() {
   useEffect(() => {
     if (orderId) {
       setSelectedOrderId(orderId);
+      if (newlyCreated === '1' && synced === '0' && dataSourceMode === 'cloud') {
+        setDataSourceMode('all');
+      }
     }
-  }, [orderId]);
+  }, [orderId, newlyCreated, synced, dataSourceMode, setDataSourceMode]);
 
   // Temukan objek pesanan aktif dari daftar terbaru
   const selectedOrder: Order | null =
@@ -77,7 +95,12 @@ export default function StatusScreen() {
     }
 
     let message = `Memantau pesanan ${selectedOrder.id}: status ${selectedOrder.status}.`;
-    if (selectedOrder.status === 'Selesai') {
+    if (newlyCreated === '1' && orderId === selectedOrder.id) {
+      message =
+        synced === '1'
+          ? `Pesanan ${selectedOrder.id} berhasil dibuat & tersimpan ke Supabase Cloud!`
+          : `Pesanan ${selectedOrder.id} berhasil dibuat dan langsung ditampilkan!`;
+    } else if (selectedOrder.status === 'Selesai') {
       message = `Pesanan ${selectedOrder.id} telah selesai dan siap diambil di outlet!`;
     } else if (selectedOrder.status === 'Dibatalkan') {
       message = `Pesanan ${selectedOrder.id} telah dibatalkan.`;
@@ -98,10 +121,73 @@ export default function StatusScreen() {
     return () => {
       clearTimeout(timer);
     };
-  }, [selectedOrder?.id, selectedOrder?.status]);
+  }, [selectedOrder?.id, selectedOrder?.status, newlyCreated, orderId, synced]);
 
   // Current progress step dari pesanan (1 s/d 4)
   const currentStep = selectedOrder?.progressStep ?? 2;
+
+  // Modul 5 (expo-clipboard & expo-haptics): Salin ID pesanan atau alamat/GPS
+  const handleCopyValue = async (value: string, label: string) => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      await triggerSuccessHaptic();
+      setStatusNotice(`${label} berhasil disalin ke clipboard.`);
+    } else {
+      await triggerWarningHaptic();
+      setStatusNotice(`Gagal menyalin ${label}.`);
+    }
+  };
+
+  // Modul 4 & 5: Update status pesanan dengan umpan balik haptic
+  const handleUpdateOrderStatus = async (order: Order) => {
+    const res = await advanceOrderStatus(order);
+    if (res.success) {
+      await triggerSuccessHaptic();
+    } else {
+      await triggerErrorHaptic();
+    }
+  };
+
+  // Modul 4 Audit Fix + Modul 5 Haptics: Konfirmasi Alert sebelum DELETE pesanan
+  const handleConfirmDeleteOrder = async (order: Order) => {
+    await triggerWarningHaptic();
+    const actionLabel = order.isCloud ? 'menghapus permanen dari Supabase Cloud' : 'membatalkan';
+
+    const runDelete = async () => {
+      const res = await cancelOrDeleteOrder(order);
+      if (res.success) {
+        await triggerSuccessHaptic();
+      } else {
+        await triggerErrorHaptic();
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      const confirmed =
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(`Yakin ingin ${actionLabel} pesanan ${order.id}?`)
+          : true;
+      if (confirmed) {
+        await runDelete();
+      }
+      return;
+    }
+
+    Alert.alert(
+      order.isCloud ? 'Hapus Pesanan Cloud?' : 'Batalkan Pesanan?',
+      `Apakah Anda yakin ingin ${actionLabel} pesanan ${order.id} (${order.service})?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: order.isCloud ? 'Ya, Hapus' : 'Ya, Batalkan',
+          style: 'destructive',
+          onPress: () => {
+            runDelete();
+          },
+        },
+      ]
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -131,7 +217,10 @@ export default function StatusScreen() {
         {/* ================================================================ */}
         <View style={styles.sourceSwitchRow}>
           <Pressable
-            onPress={() => setDataSourceMode('all')}
+            onPress={() => {
+              triggerSelectionHaptic();
+              setDataSourceMode('all');
+            }}
             style={[
               styles.sourceChip,
               {
@@ -156,7 +245,10 @@ export default function StatusScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => setDataSourceMode('cloud')}
+            onPress={() => {
+              triggerSelectionHaptic();
+              setDataSourceMode('cloud');
+            }}
             style={[
               styles.sourceChip,
               {
@@ -186,6 +278,9 @@ export default function StatusScreen() {
           <View style={styles.cloudErrorBanner}>
             <IconSymbol name="alert-circle-outline" size={16} color={COLORS.statusDanger} />
             <Text style={styles.cloudErrorText}>Cloud Notice: {cloudError}</Text>
+            <Pressable onPress={clearCloudError} hitSlop={8}>
+              <IconSymbol name="close" size={15} color={COLORS.statusDanger} />
+            </Pressable>
           </View>
         )}
 
@@ -205,7 +300,10 @@ export default function StatusScreen() {
                 return (
                   <Pressable
                     key={`${order.isCloud ? 'cloud' : 'local'}-${order.id}`}
-                    onPress={() => setSelectedOrderId(order.id)}
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      setSelectedOrderId(order.id);
+                    }}
                     style={[
                       styles.orderChip,
                       // INLINE STYLING: Highlight chip pesanan aktif
@@ -286,6 +384,17 @@ export default function StatusScreen() {
                 <View style={styles.cardHeaderLeft}>
                   <View style={styles.orderTitleRow}>
                     <Text style={styles.orderIdText}>{selectedOrder.id}</Text>
+                    <Pressable
+                      onPress={() => handleCopyValue(selectedOrder.id, `ID ${selectedOrder.id}`)}
+                      style={({ pressed }) => [
+                        styles.copyMiniBtn,
+                        { opacity: pressed ? 0.75 : 1 },
+                      ]}
+                      accessibilityLabel="Salin ID pesanan"
+                    >
+                      <IconSymbol name="copy-outline" size={12} color={COLORS.primaryDark} />
+                      <Text style={styles.copyMiniBtnText}>Salin</Text>
+                    </Pressable>
                     {selectedOrder.isCloud && (
                       <View style={styles.cloudPill}>
                         <Text style={styles.cloudPillText}>Supabase Cloud</Text>
@@ -343,12 +452,52 @@ export default function StatusScreen() {
                 </View>
               )}
 
+              {selectedOrder.address && (
+                <View style={styles.addressInfoBox}>
+                  <View style={styles.addressInfoHeader}>
+                    <View style={styles.addressLabelRow}>
+                      <IconSymbol name="location-outline" size={14} color={COLORS.primary} />
+                      <Text style={styles.addressInfoLabel}>Alamat / Titik Penjemputan</Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        handleCopyValue(selectedOrder.address ?? '', 'Alamat penjemputan')
+                      }
+                      style={({ pressed }) => [
+                        styles.copyMiniBtn,
+                        { opacity: pressed ? 0.75 : 1 },
+                      ]}
+                    >
+                      <IconSymbol name="copy-outline" size={12} color={COLORS.primaryDark} />
+                      <Text style={styles.copyMiniBtnText}>Salin</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.addressInfoValue}>{selectedOrder.address}</Text>
+                </View>
+              )}
+
+              {selectedOrder.photoUri && (
+                <View style={styles.orderPhotoRow}>
+                  <Image
+                    source={{ uri: selectedOrder.photoUri }}
+                    style={styles.orderPhotoThumb}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.orderPhotoMeta}>
+                    <Text style={styles.orderPhotoTitle}>Foto Kondisi Cucian</Text>
+                    <Text style={styles.orderPhotoSub}>
+                      Dokumentasi kamera terlampir saat pemesanan (expo-camera)
+                    </Text>
+                  </View>
+                </View>
+              )}
+
               {/* ============================================================ */}
               {/* MODUL 4: KONTROL OPERASI CLOUD (UPDATE & DELETE OPTIMISTIC)  */}
               {/* ============================================================ */}
               <View style={styles.cloudCrudRow}>
                 <Pressable
-                  onPress={() => advanceOrderStatus(selectedOrder)}
+                  onPress={() => handleUpdateOrderStatus(selectedOrder)}
                   disabled={isMutating}
                   style={({ pressed }) => [
                     styles.crudBtnPrimary,
@@ -360,7 +509,7 @@ export default function StatusScreen() {
                 </Pressable>
 
                 <Pressable
-                  onPress={() => cancelOrDeleteOrder(selectedOrder)}
+                  onPress={() => handleConfirmDeleteOrder(selectedOrder)}
                   disabled={isMutating}
                   style={({ pressed }) => [
                     styles.crudBtnDanger,
@@ -758,6 +907,84 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
     flex: 1,
     lineHeight: 17,
+  },
+  copyMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.full,
+  },
+  copyMiniBtnText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  addressInfoBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADIUS.sm,
+    padding: 12,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  addressInfoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 4,
+  },
+  addressLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flex: 1,
+  },
+  addressInfoLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  addressInfoValue: {
+    fontSize: 12,
+    color: COLORS.textPrimary,
+    lineHeight: 17,
+  },
+  orderPhotoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: RADIUS.sm,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+  },
+  orderPhotoThumb: {
+    width: 54,
+    height: 54,
+    borderRadius: RADIUS.xs,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  orderPhotoMeta: {
+    flex: 1,
+  },
+  orderPhotoTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    marginBottom: 2,
+  },
+  orderPhotoSub: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    lineHeight: 15,
   },
   cloudCrudRow: {
     flexDirection: 'row',

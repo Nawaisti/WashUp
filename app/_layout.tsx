@@ -3,7 +3,7 @@
 // (Modul 4: Global AuthProvider, OrdersProvider, & Navigation Guards useSegments)
 // ============================================================================
 
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -11,15 +11,22 @@ import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { OrdersProvider } from '../src/context/OrdersContext';
 import { COLORS } from '../src/constants/theme';
 import { WashUpLogo } from '../src/components/WashUpLogo';
+import { AnimatedSplash } from '../src/components/AnimatedSplash';
 
 function RootNavigationGuard() {
   const { user, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const [hasFinishedSplash, setHasFinishedSplash] = useState<boolean>(false);
+  const handleSplashFinish = useCallback(() => {
+    setHasFinishedSplash(true);
+  }, []);
+
+  const isBootstrapping = isLoading || !hasFinishedSplash;
 
   useEffect(() => {
-    // RULE 1: Jika masih memeriksa sesi di expo-secure-store, jangan redirect dulu
-    if (isLoading) return;
+    // RULE 1: Jika masih memeriksa sesi di expo-secure-store atau splash belum selesai, tahan redirect
+    if (isBootstrapping) return;
 
     const inAuthGroup = segments[0] === '(auth)';
 
@@ -30,9 +37,19 @@ function RootNavigationGuard() {
       // RULE 3: Sudah terautentikasi tetapi masih berada di halaman login
       router.replace('/(tabs)' as any);
     }
-  }, [user, isLoading, segments, router]);
+  }, [user, isBootstrapping, segments, router]);
 
-  // Perisai pemuatan bebas kedipan (flicker-free startup shield)
+  // Animasi splash pembuka saat pertama kali diluncurkan (selaras dengan isLoading, bebas flicker)
+  if (!hasFinishedSplash) {
+    return (
+      <AnimatedSplash
+        isAuthLoading={isLoading}
+        onFinish={handleSplashFinish}
+      />
+    );
+  }
+
+  // Perisai pemuatan bebas kedipan jika sesi sedang dipulihkan kembali
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>

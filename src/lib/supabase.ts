@@ -50,6 +50,29 @@ export async function deleteAuthToken(): Promise<void> {
   await SecureStore.deleteItemAsync(WASHUP_TOKEN_KEY);
 }
 
+const getAvatarStorageKey = (userId: string) =>
+  `washup_avatar_${userId.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+
+/**
+ * 4. Simpan & muat URI foto profil lokal per pengguna (Modul 5: Image Picker)
+ */
+export async function saveUserAvatarUri(userId: string, uri: string | null): Promise<void> {
+  const key = getAvatarStorageKey(userId);
+  if (!uri) {
+    await ExpoSecureStoreAdapter.removeItem(key);
+    return;
+  }
+  await ExpoSecureStoreAdapter.setItem(key, uri);
+}
+
+export async function getUserAvatarUri(userId: string): Promise<string | null> {
+  try {
+    return await ExpoSecureStoreAdapter.getItem(getAvatarStorageKey(userId));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Storage Adapter yang menghubungkan sesi JWT Supabase langsung ke expo-secure-store
  * (Modul 4 Bab 2.2: Membangun Adapter Penyimpanan)

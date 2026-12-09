@@ -6,15 +6,16 @@
 // 3. Fungsi signOut() terpusat yang menghapus sesi cloud & brankas lokal
 // ============================================================================
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import {
   supabase,
   isSupabaseConfigured,
   saveAuthToken,
   deleteAuthToken,
+  getUserAvatarUri,
+  saveUserAvatarUri,
 } from '../lib/supabase';
-import { CURRENT_USER } from '../constants/dummyData';
 
 interface AuthContextValue {
   user: User | null;
@@ -25,6 +26,8 @@ interface AuthContextValue {
   userCallsign: string;
   userEmail: string;
   userMembership: string;
+  userAvatarUri: string | null;
+  updateUserAvatar: (uri: string | null) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -33,10 +36,12 @@ const AuthContext = createContext<AuthContextValue>({
   session: null,
   isLoading: true,
   isConfigured: isSupabaseConfigured,
-  userDisplayName: CURRENT_USER.name,
-  userCallsign: CURRENT_USER.name,
-  userEmail: CURRENT_USER.email,
-  userMembership: CURRENT_USER.membership,
+  userDisplayName: '',
+  userCallsign: '',
+  userEmail: '',
+  userMembership: '',
+  userAvatarUri: null,
+  updateUserAvatar: async () => {},
   signOut: async () => {},
 });
 
@@ -44,6 +49,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [userAvatarUri, setUserAvatarUri] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -94,10 +100,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(currentSession?.user ?? null);
       setIsLoading(false);
 
-      if (currentSession?.access_token) {
-        await saveAuthToken(currentSession.access_token);
-      } else if (event === 'SIGNED_OUT') {
-        await deleteAuthToken();
+      try {
+        if (currentSession?.access_token) {
+          await saveAuthToken(currentSession.access_token);
+        } else if (event === 'SIGNED_OUT') {
+          await deleteAuthToken();
+        }
+      } catch (err) {
+        console.log('SecureStore sync notice:', err);
       }
     });
 
@@ -107,13 +117,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // 3. Pengakhiran Sesi (Keluar) - menghapus sesi cloud & token di expo-secure-store
-  const handleSignOut = async () => {
-    await deleteAuthToken();
-    await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-  };
+  // Muat foto profil lokal milik user aktif setiap kali user berubah (Modul 5)
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setUserAvatarUri(null);
+      return;
+    }
+
+    getUserAvatarUri(user.id).then((savedUri) => {
+      if (active) {
+        setUserAvatarUri(savedUri);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const updateUserAvatar = useCallback(
+    async (uri: string | null) => {
+      setUserAvatarUri(uri);
+      if (!user?.id) return;
+      try {
+        await saveUserAvatarUri(user.id, uri);
+      } catch (err) {
+        console.log('Gagal menyimpan URI avatar lokal:', err);
+      }
+    },
+    [user?.id]
+  );
+
+  // 3. Pengakhiran Sesi (Keluar) - menghapus sesi cloud & token di expo-secure-store dengan aman
+  const handleSignOut = useCallback(async () => {
+    try {
+      await deleteAuthToken();
+    } catch (err) {
+      console.log('Gagal menghapus token lokal saat signOut:', err);
+    }
+
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        console.log('Supabase signOut notice:', error.message);
+      }
+    } catch (err) {
+      console.log('Unexpected signOut error:', err);
+    } finally {
+      setSession(null);
+      setUser(null);
+      setUserAvatarUri(null);
+    }
+  }, []);
 
   const metadata = (user?.user_metadata ?? {}) as Record<string, unknown>;
   const rawCallsign =
@@ -121,13 +177,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (typeof metadata.full_name === 'string' && metadata.full_name.trim()) ||
     '';
 
-  const emailFallback = user?.email ? user.email.split('@')[0] : CURRENT_USER.name;
-  const userDisplayName = rawCallsign || emailFallback;
-  const userCallsign = rawCallsign || emailFallback;
-  const userEmail = user?.email || CURRENT_USER.email;
-  const userMembership =
-    (typeof metadata.membership === 'string' && metadata.membership) ||
-    CURRENT_USER.membership;
+  const emailFallback = user?.email ? user.email.split('@')[0] : '';
+  const userDisplayName = user ? rawCallsign || emailFallback : '';
+  const userCallsign = user ? rawCallsign || emailFallback : '';
+  const userEmail = user?.email ?? '';
+  const userMembership = user
+    ? (typeof metadata.membership === 'string' && metadata.membership) || 'Gold Member'
+    : '';
 
   return (
     <AuthContext.Provider
@@ -140,6 +196,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userCallsign,
         userEmail,
         userMembership,
+        userAvatarUri,
+        updateUserAvatar,
         signOut: handleSignOut,
       }}
     >

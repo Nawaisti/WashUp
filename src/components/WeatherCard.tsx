@@ -15,6 +15,12 @@ interface WeatherCardProps {
   data: WeatherData | null;
   errorMessage: string | null;
   onRetry: () => void;
+  locationTitle?: string;
+  isUsingGps?: boolean;
+  isLocatingGps?: boolean;
+  gpsNotice?: string | null;
+  onUseGpsLocation?: () => void;
+  onResetDefaultLocation?: () => void;
 }
 
 export const WeatherCard: React.FC<WeatherCardProps> = ({
@@ -22,13 +28,67 @@ export const WeatherCard: React.FC<WeatherCardProps> = ({
   data,
   errorMessage,
   onRetry,
+  locationTitle = 'Cuaca di UMM, Malang',
+  isUsingGps = false,
+  isLocatingGps = false,
+  gpsNotice = null,
+  onUseGpsLocation,
+  onResetDefaultLocation,
 }) => {
   return (
     <View style={[styles.card, SHADOWS.card]}>
       <View style={styles.headerRow}>
-        <IconSymbol name="location-outline" size={14} color={COLORS.primary} />
-        <Text style={styles.label}>Cuaca di UMM, Malang</Text>
+        <View style={styles.headerLeft}>
+          <IconSymbol
+            name={isUsingGps ? 'navigate' : 'location-outline'}
+            size={14}
+            color={COLORS.primary}
+          />
+          <Text style={styles.label} numberOfLines={1}>
+            {locationTitle}
+          </Text>
+        </View>
+
+        {onUseGpsLocation && (
+          <Pressable
+            onPress={isUsingGps && onResetDefaultLocation ? onResetDefaultLocation : onUseGpsLocation}
+            disabled={isLocatingGps}
+            style={({ pressed }) => [
+              styles.gpsChip,
+              {
+                backgroundColor: isUsingGps ? COLORS.statusSuccessBg : COLORS.primarySoft,
+                borderColor: isUsingGps ? COLORS.statusSuccessBorder : COLORS.primaryLight,
+                opacity: isLocatingGps ? 0.65 : pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            {isLocatingGps ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <IconSymbol
+                name={isUsingGps ? 'refresh-outline' : 'locate-outline'}
+                size={12}
+                color={isUsingGps ? COLORS.statusSuccess : COLORS.primaryDark}
+              />
+            )}
+            <Text
+              style={[
+                styles.gpsChipText,
+                { color: isUsingGps ? COLORS.statusSuccess : COLORS.primaryDark },
+              ]}
+            >
+              {isLocatingGps ? 'Mencari...' : isUsingGps ? 'GPS Aktif • Reset' : 'Lokasi Saya'}
+            </Text>
+          </Pressable>
+        )}
       </View>
+
+      {gpsNotice && (
+        <View style={styles.gpsNoticeRow}>
+          <IconSymbol name="information-circle-outline" size={14} color={COLORS.statusWarning} />
+          <Text style={styles.gpsNoticeText}>{gpsNotice}</Text>
+        </View>
+      )}
 
       {status === 'loading' && (
         <View style={styles.bodyRow}>
@@ -95,13 +155,53 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 10,
   },
+  headerLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   label: {
+    flex: 1,
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.textSecondary,
+  },
+  gpsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  gpsChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  gpsNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.statusWarningBg,
+    borderWidth: 1,
+    borderColor: COLORS.statusWarningBorder,
+    borderRadius: RADIUS.sm,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+  },
+  gpsNoticeText: {
+    flex: 1,
+    fontSize: 11,
+    color: '#92400E',
+    lineHeight: 15,
   },
   bodyRow: {
     flexDirection: 'row',

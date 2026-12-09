@@ -1,128 +1,103 @@
 # WashUp
 
-> **WashUp — A simple laundry management mobile application built with React Native and Expo.**  
+> **WashUp — A modern laundry management mobile application built with React Native, Expo, and Supabase.**  
 > *Tagline: "Laundry lebih mudah, kapan saja."*
 
-WashUp adalah aplikasi mobile modern dan intuitif yang dirancang untuk mempermudah pengguna dalam memesan, melacak, dan mengelola layanan laundry secara real-time. Aplikasi ini dikembangkan untuk tugas mata kuliah **Pemrograman Mobile — Modul 1: Sintaks & UI Dasar**.
+WashUp adalah aplikasi mobile manajemen laundry modern yang dirancang untuk mempermudah pelanggan memesan layanan cuci, menentukan titik penjemputan berbasis GPS, mendokumentasikan kondisi pakaian lewat kamera, melacak tahapan pencucian secara *real-time* dari cloud, hingga mengelola riwayat dan profil pelanggan secara aman.
+
+Aplikasi ini dikembangkan secara berkelanjutan untuk tugas mata kuliah **Praktikum Pemrograman Mobile — Modul 1 hingga Modul 5**.
 
 ---
 
 ## 📋 Daftar Isi
 1. [Tentang Aplikasi (About)](#-tentang-aplikasi-about)
 2. [Fitur Utama (Features)](#-fitur-utama-features)
-3. [Penerapan Konsep Modul 1](#-penerapan-konsep-modul-1)
+3. [Cakupan Konsep Modul 1 – Modul 5](#-cakupan-konsep-modul-1--modul-5)
 4. [Teknologi (Technologies)](#-teknologi-technologies)
 5. [Struktur Project (Project Structure)](#-struktur-project-project-structure)
-6. [Panduan Menjalankan Aplikasi (Getting Started)](#-panduan-menjalankan-aplikasi-getting-started)
-7. [Struktur Data & Tipe (TypeScript)](#-struktur-data--tipe-typescript)
+6. [Panduan Instalasi & Konfigurasi (Getting Started)](#-panduan-instalasi--konfigurasi-getting-started)
+7. [Struktur Data & Skema Database](#-struktur-data--skema-database)
 8. [Tim Pengembang (Team)](#-tim-pengembang-team)
 9. [Status Project (Project Status)](#-status-project-project-status)
 
 ---
 
 ## 💡 Tentang Aplikasi (About)
-WashUp menghadirkan pengalaman manajemen laundry yang bersih, minimalis, dan profesional melalui antarmuka mobile-first. Dengan kombinasi warna dominan **Biru (Sky Blue)** dan **Putih bersih**, WashUp mencerminkan kesegaran, kebersihan, dan keandalan layanan laundry modern.
-
-Aplikasi ini mencakup alur lengkap pengguna mulai dari melihat promo dan katalog layanan di Beranda, melakukan pemesanan cucian dengan kalkulasi harga otomatis, melacak tahapan pencucian langkah-demi-langkah, hingga melihat riwayat transaksi serta pengaturan profil.
+WashUp menghadirkan antarmuka *mobile-first* bertema pastel **Biru Langit (Sky Blue)** dan **Putih bersih** yang ringan, konsisten, dan responsif. Di balik tampilannya, WashUp terintegrasi penuh dengan **Supabase Auth**, penyimpanan token terenkripsi berbasis perangkat keras (**`expo-secure-store`**), database cloud **PostgreSQL** yang dilindungi **Row Level Security (RLS)**, API cuaca **Open-Meteo**, serta akses perangkat keras native (**GPS**, **Kamera**, **Galeri**, **Haptics**, dan **Clipboard**).
 
 ---
 
 ## ✨ Fitur Utama (Features)
 
-### 🏠 1. Home / Beranda (`app/(tabs)/index.tsx`)
-- **Branding & Sapaan**: Header dengan logo WashUp modern dan sapaan personal *"Halo, Selamat Datang!"*.
-- **Promotional Card**: Banner *"Pakaian bersih, hidup lebih nyaman."* dengan diskon dan tombol CTA cepat *"Pesan Sekarang"*.
-- **Pesanan Aktif**: Highlight status cucian yang sedang diproses (`#WU0067` — Cuci + Setrika, Sedang Dicuci) dengan navigasi langsung ke detail pelacakan.
-- **Katalog Layanan**: Daftar 4 layanan laundry utama (*Cuci Kering*, *Cuci + Setrika*, *Setrika Saja*, *Laundry Sepatu*) yang di-render secara dinamis menggunakan `.map()` dan komponen reusable `ServiceCard`.
-- **Keunggulan Layanan**: Informasi nilai tambah (*Proses Cepat*, *Higienis & Rapi*, *Antar-Jemput*).
+### 🌊 0. Animasi Pembuka (`src/components/AnimatedSplash.tsx` & `app/_layout.tsx`)
+- **Splash Screen 3 Tahap** berbasis `Animated` API bawaan React Native di atas latar biru pastel lembut (`#F0F9FF`):
+  1. **Gelombang Air**: dua lingkaran riak air pastel meluas dan memudar dari pusat.
+  2. **Gumpalan Air**: ikon tetesan air WashUp muncul membal (*spring*) dengan efek morph cair lembut.
+  3. **Tulisan `WashUp.`**: fade-in + slide halus diikuti fade-out menuju Login atau Beranda.
+- Selaras dengan `isLoading` pada `AuthContext` sehingga **bebas kedipan (*flicker-free*)** saat pemulihan sesi.
 
-### 🧺 2. Buat Pesanan / Layanan (`app/(tabs)/orders.tsx`)
-- **Form Interaktif**:
-  - `TextInput` Nama Pelanggan (placeholder: *"Masukkan nama lengkap"*).
-  - Pilihan Jenis Layanan interaktif menggunakan opsi kartu visual.
-  - `TextInput` Berat Laundry (placeholder: *"Masukkan berat dalam kg"*, numeric keyboard).
-  - Pilihan metode pengantaran (*Kurir Antar-Jemput* vs *Antar Mandiri*).
-  - `TextInput` Catatan Khusus (multiline untuk instruksi khusus pakaian).
-- **Kalkulasi Otomatis (Real-time Calculation)**: Estimasi harga total dihitung otomatis per unit kuantitas menggunakan helper function `calculateEstimatedPrice()` dan diformat dengan `formatRupiah()`.
-- **Feedback Sukses**: Banner konfirmasi pesanan berhasil dibuat dengan Order ID dinamis (e.g., `#WU0068`).
+### 🔐 1. Autentikasi & Proteksi Rute (`app/(auth)/login.tsx`, `src/context/AuthContext.tsx`, `app/_layout.tsx`)
+- **Dual-Mode Auth**: **Sign In** (`signInWithPassword`) dan **Sign Up** (`signUp` + metadata `callsign`, `full_name`, `role`, `membership`).
+- **Validasi & UX Form Mobile**: `.trim()`, validasi format email, minimal kata sandi 6 karakter, `keyboardType="email-address"`, pencegahan *double submission*, `<ActivityIndicator />`, dan umpan balik *haptic*.
+- **Brankas Sesi Terenkripsi (`expo-secure-store`)**: `ExpoSecureStoreAdapter` menyimpan sesi JWT langsung ke Keychain (iOS) / Keystore (Android) tanpa menggunakan `AsyncStorage`.
+- **Global Session Sync & Route Guard**: `AuthContext` memantau sesi melalui `getSession()` dan `supabase.auth.onAuthStateChange()`, sementara `RootNavigationGuard` berbasis `useSegments()` menjaga rute privat dan publik secara otomatis.
 
-### 📦 3. Status Pesanan (`app/(tabs)/status.tsx`)
-- **Pelacakan Langkah-demi-Langkah (Step Stepper)**:
-  1. `Pesanan Diterima`
-  2. `Sedang Dicuci` *(Status Aktif)*
-  3. `Disetrika`
-  4. `Selesai`
-- **Conditional Rendering & Styling**: Indikator tahap proses berubah warna dan ikon secara dinamis (*done*: hijau, *active*: biru glowing, *upcoming*: abu-abu).
-- **Selector Pesanan**: Fitur demo interaktif untuk berganti antar pesanan (menguji status *Sedang Dicuci*, *Selesai*, atau *Dibatalkan*).
-- **Informasi Outlet & Estimasi Pengambilan**: Jadwal selesai dan lokasi outlet.
+### 🏠 2. Home / Beranda (`app/(tabs)/index.tsx`)
+- **Header Personal**: sapaan pengguna terautentikasi dari `AuthContext` dan avatar profil yang tersinkronisasi langsung dengan pilihan galeri dari halaman Profil.
+- **Kartu Cuaca Open-Meteo + GPS Opsional** (`WeatherCard.tsx`): menampilkan suhu, kelembapan, angin, dan status hujan secara asinkron (default UMM Malang) dengan tombol **"Lokasi Saya"** berbasis `expo-location` untuk beralih ke cuaca di titik GPS pengguna (atau reset ke lokasi default).
+- **Pesanan Aktif & Katalog Layanan**: menampilkan pesanan berjalan terbaru (prioritas data Cloud RLS) serta 4 paket layanan utama (*Cuci Kering*, *Cuci + Setrika*, *Setrika Saja*, *Laundry Sepatu*) dengan *pull-to-refresh*.
 
-### 🕘 4. Riwayat Pesanan (`app/(tabs)/history.tsx`) — *Fokus Desain Tertinggi*
-- **Filter Tabs**: Filter dinamis dengan tab: `Semua`, `Diproses`, `Selesai`, `Dibatalkan`.
-  - Tab aktif diberi sorotan warna primary WashUp menggunakan **inline styling**.
-- **Rekapitulasi Statistik**: Card ringkasan total pesanan, jumlah pesanan diproses, selesai, dan dibatalkan.
-- **Search Bar**: Pencarian pesanan instan berdasarkan ID pesanan atau nama layanan.
-- **Rendering Dinamis**: Menerapkan `Array of Objects` + `TypeScript Interface (Order)` + `.map()` menggunakan komponen reusable `OrderCard`.
-- **Data Dummy Lengkap (5 Pesanan Sesuai Spesifikasi)**:
-  - **#WU0067** — Cuci + Setrika — 6 Okt 2026 — 3 kg — Rp30.000 — *Sedang Dicuci*
-  - **#WU0066** — Laundry Sepatu — 3 Okt 2026 — 1 pasang — Rp20.000 — *Selesai*
-  - **#WU0065** — Setrika Saja — 1 Okt 2026 — 2 kg — Rp10.000 — *Selesai*
-  - **#WU0064** — Cuci Kering — 28 Sep 2026 — 5 kg — Rp35.000 — *Dibatalkan*
-  - **#WU0063** — Cuci + Setrika — 25 Sep 2026 — 4 kg — Rp40.000 — *Selesai*
-- **Modal Detail Nota (Receipt Modal)**: Klik pada OrderCard untuk membuka popup faktur rinci pesanan.
+### 🧺 3. Buat Pesanan / Layanan (`app/(tabs)/orders.tsx`)
+- **Form Pemesanan & Kalkulasi Otomatis**: input nama pelanggan, pilihan paket layanan, berat/jumlah, opsi pengantaran (*Kurir Antar-Jemput* vs *Antar Mandiri*), catatan khusus, serta estimasi harga otomatis (`calculateEstimatedPrice()` & `formatRupiah()`).
+- **Lokasi Penjemputan GPS (`expo-location`)**: tombol **"Ambil Titik GPS"** meminta izin foreground secara aman, mengambil koordinat aktual (`latitude`, `longitude`), akurasi meter, *reverse geocoding* alamat jalan/area otomatis, serta menghitung estimasi jarak ke outlet WashUp menggunakan **rumus Haversine**. Jika izin ditolak permanen, tersedia tombol langsung menuju Pengaturan Perangkat tanpa crash.
+- **Foto Kondisi Pakaian / Nota (`expo-camera` — `CameraCaptureModal.tsx`)**:
+  - Modal kamera full-screen dengan 3 bagian vertikal rapi (**Top Bar**, **Viewfinder 3:4 putus-putus**, dan **Bottom Controls**).
+  - Fitur **Mute Shutter** (`isMuted` default `true`, prop `mute={isMuted}` & opsi `shutterSound: !isMuted`) dengan tombol toggle **`🔇 Senyap` / `🔊 Bunyi`**.
+  - Mendukung ganti kamera depan/belakang, mode flash (`Off` / `On` / `Auto`), pratinjau hasil foto, foto ulang, dan hapus.
+- **Supabase Cloud `INSERT` + Auto-Navigasi**: setelah tersimpan ke tabel `laundry_orders` dan memicu *haptic success*, form dibersihkan lalu aplikasi otomatis berpindah ke tab **Status** dengan pesanan baru langsung terpilih.
 
-### 👤 5. Profile Pelanggan (`app/(tabs)/profile.tsx`) — *Fokus Desain Tertinggi*
-- **Header Profil**:
-  - Foto avatar pelanggan menggunakan komponen `Image` dengan tombol edit foto.
-  - Nama: **Andi Pratama**
-  - Email: **andi.pratama@email.com**
-  - Badge Status: **Gold Member**
-  - Tombol pintasan Pengaturan (Settings icon).
-- **Dompet WashPay & Poin**: Saldo Rp75.000 & 150 Poin Reward.
-- **7 Menu Pengaturan Reusable** (`ProfileMenuItem`):
-  1. Data Diri
-  2. Alamat
-  3. Notifikasi (badge: *3 Baru*)
-  4. Riwayat Pesanan
-  5. Metode Pembayaran
-  6. Bantuan
-  7. Tentang Aplikasi
-- **Elemen Hiasan Laundry**: Kartu dekoratif tips perawatan pakaian dan ornamen gelembung sabun.
+### 📦 4. Status Laundry (`app/(tabs)/status.tsx`)
+- **Pelacakan 4 Tahap (Stepper)**: `Pesanan Diterima` → `Sedang Dicuci` → `Disetrika` → `Selesai`.
+- **Mode Data Cloud RLS vs Semua (+5 Dummy)**: mempermudah verifikasi isolasi data antar-akun berbasis RLS.
+- **Cloud CRUD (`UPDATE` & `DELETE`) dengan Optimistic UI & Rollback**: tombol **Update** untuk memajukan tahap cucian dan tombol **Hapus** dengan dialog konfirmasi `Alert.alert`.
+- **Detail GPS, Foto, & Clipboard (`expo-clipboard`)**: menampilkan alamat + koordinat GPS, pratinjau foto cucian (jika dilampirkan), serta tombol **Salin ID** dan **Salin Alamat**.
+
+### 🕘 5. Riwayat Pesanan (`app/(tabs)/history.tsx`)
+- **Statistik, Pencarian, & Filter Tab**: rekapitulasi jumlah pesanan, bilah pencarian instan, filter `Semua | Diproses | Selesai | Dibatalkan`, serta saklar sumber data Cloud RLS vs Semua.
+- **Modal Detail Nota (Receipt Modal)**: menampilkan rincian lengkap pesanan, alamat/GPS, lampiran foto cucian, serta tombol **Salin ID** dan **Salin Alamat** (`expo-clipboard` + *haptic feedback*).
+
+### 👤 6. Profil Pelanggan (`app/(tabs)/profile.tsx`)
+- **Ubah Foto Profil (`expo-image-picker`)**: ketuk avatar/ikon kamera untuk memilih foto dari galeri dengan crop rasio `1:1`, tersimpan per-pengguna dan langsung sinkron ke header Beranda (lengkap dengan tombol **Reset Foto**).
+- **Brankas Sesi Terenkripsi (`expo-secure-store`)**: panel inspeksi token terenkripsi (*Simpan*, *Muat*, *Hapus*) dan tombol **Keluar & Kunci Aplikasi (Sign Out)** dengan dialog konfirmasi `Alert.alert`.
+- **7 Menu Pengaturan Reusable** (`ProfileMenuItem`): Data Diri, Alamat, Notifikasi, Riwayat Pesanan, Metode Pembayaran, Bantuan, dan Tentang Aplikasi.
 
 ---
 
-## 🎓 Penerapan Konsep Modul 1
+## 🎓 Cakupan Konsep Modul 1 – Modul 5
 
-Semua konsep wajib materi **Modul 1: Sintaks & UI Dasar** telah diimplementasikan secara nyata:
-
-| Konsep Modul 1 | Implementasi Nyata di WashUp | Lokasi Kode |
-| :--- | :--- | :--- |
-| **JSX / TSX** | Seluruh tampilan dibuat menggunakan sintaks TSX yang bersih dan deklaratif | `app/**/*.tsx`, `src/components/*.tsx` |
-| **View** | Kontainer tata letak, card, wrapper grid, dan pembungkus flexbox | Digunakan di semua layar & komponen |
-| **Text** | Tipografi judul, label, badge, dan harga terformat | Digunakan di semua layar & komponen |
-| **Image** | Avatar profil pengguna dan ilustrasi visual | `app/(tabs)/profile.tsx`, `app/(tabs)/index.tsx` |
-| **TextInput** | Input nama pelanggan, berat cucian, catatan, dan bilah pencarian | `app/(tabs)/orders.tsx`, `app/(tabs)/history.tsx` |
-| **Pressable** | Tombol CTA, kartu layanan, filter tab, kartu pesanan, dan menu profil | Digunakan di seluruh elemen interaktif |
-| **ScrollView** | Scroll vertikal dan horizontal dengan safe area insets | `index.tsx`, `orders.tsx`, `status.tsx`, `history.tsx`, `profile.tsx` |
-| **TypeScript** | Strict typing tanpa `any`, interface terstruktur untuk data model dan props | `src/types/laundry.ts` |
-| **Variable & State** | Manajemen state lokal form input, tab aktif, kalkulasi dinamis, dan modal | `useState` di layar `orders`, `history`, `status` |
-| **Condition** | Status badge logic (*Sedang Dicuci*, *Selesai*, *Dibatalkan*), step tracking, active tab | `src/utils/helpers.ts`, `StatusBadge.tsx` |
-| **Function** | `formatRupiah()`, `calculateEstimatedPrice()`, `getStatusStyle()`, `filterOrdersByTab()` | `src/utils/helpers.ts` |
-| **Loop (.map)** | Render array layanan (`services.map`), riwayat (`orders.map`), menu (`profileMenus.map`) | `index.tsx`, `history.tsx`, `profile.tsx`, `orders.tsx` |
-| **Array of Objects** | Data dummy terstruktur `SERVICES_DATA`, `ORDERS_DATA`, `PROFILE_MENU_DATA` | `src/constants/dummyData.ts` |
-| **Custom Component** | `ServiceCard`, `OrderCard`, `ProfileMenuItem`, `StatusBadge`, `WashUpLogo`, `CustomButton` | `src/components/` |
-| **StyleSheet** | Sentralisasi styling rapi dan efisien dengan `StyleSheet.create()` | Di seluruh komponen & file halaman |
-| **Inline Styling** | Digunakan khusus untuk styling dinamis (warna status, tab aktif, seleksi dinamis) | `StatusBadge.tsx`, `history.tsx`, `ServiceCard.tsx` |
+| Modul | Topik Utama | Implementasi Nyata di WashUp |
+| :---: | :--- | :--- |
+| **Modul 1** | **Sintaks & UI Dasar** | Komponen RN (`View`, `Text`, `Image`, `TextInput`, `Pressable`, `ScrollView`, `Modal`), TypeScript Strict Interfaces, `.map()`, `StyleSheet`, inline styling dinamis, & reusable components (`ServiceCard`, `OrderCard`, `StatusBadge`, `ProfileMenuItem`, `CustomButton`, `WashUpLogo`). |
+| **Modul 2** | **Navigasi & State/Lifecycle** | Expo Router file-based routing (`Stack`, `Tabs`, Route Groups `(auth)` & `(tabs)`), `useRouter`, `useLocalSearchParams`, `router.replace`/`push`/`back`, serta `useEffect` dengan cleanup timer auto-dismiss. |
+| **Modul 3** | **Asynchronous & External API** | Integrasi **Open-Meteo Weather API** dengan custom Promise (`fetchWithTimeout` + `AbortController`), custom `async/await` (`fetchWeather`), validasi payload JSON, serta state UI `loading` / `success` / `error` + tombol *Retry*. |
+| **Modul 4** | **Database & Autentikasi** | **Supabase Auth** (Sign Up, Sign In, Sign Out), `expo-secure-store` sebagai `ExpoSecureStoreAdapter`, `.env` (`EXPO_PUBLIC_*`), `AuthContext` (`onAuthStateChange`), Route Guard `useSegments()`, serta Cloud CRUD (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) tabel `laundry_orders` dengan Optimistic UI, Rollback, dan **Row Level Security (RLS)**. |
+| **Modul 5** | **Device Access & Polish** | **`expo-location`** (GPS penjemputan, *reverse geocoding*, Haversine, cuaca lokasi aktual), **`expo-camera`** (`CameraView`, `useCameraPermissions`, viewfinder 3:4, fitur mute shutter `🔇 Senyap`/`🔊 Bunyi`), **`expo-image-picker`** (avatar 1:1), **`expo-haptics`** (tactile & notification feedback), **`expo-clipboard`** (salin ID & alamat/GPS), dan **`AnimatedSplash`**. |
 
 ---
 
 ## 🛠️ Teknologi (Technologies)
 
-- **Framework**: [React Native](https://reactnative.dev/) (v0.88.1) & [React](https://react.dev/) (v19.3.0)
-- **Tooling & Platform**: [Expo SDK 58](https://expo.dev/)
-- **Routing & Navigasi**: [Expo Router](https://docs.expo.dev/router/introduction/) (~58.0.30)
-- **Bahasa Pemrograman**: [TypeScript](https://www.typescriptlang.org/) (~6.0.3, Strict Mode)
-- **Ikon**: `@expo/vector-icons` (Ionicons)
-- **Komponen Safe Area**: `react-native-safe-area-context`
+- **Framework**: React Native `0.88.1` & React `19.3.0`
+- **Platform & Routing**: Expo SDK `58` (`~58.0.23`) & Expo Router (`~58.0.30`)
+- **Bahasa**: TypeScript (`~6.0.3`, Strict Mode)
+- **Backend, Auth, & Secure Storage**: `@supabase/supabase-js` (`^2.119.2`), `expo-secure-store` (`~58.0.3`)
+- **Device Access (Modul 5)**:
+  - `expo-location` (`~58.0.20`)
+  - `expo-camera` (`~58.0.14`)
+  - `expo-image-picker` (`~58.0.10`)
+  - `expo-haptics` (`~58.0.7`)
+  - `expo-clipboard` (`~58.0.4`)
+- **UI & Utilitas**: `@expo/vector-icons` (Ionicons), `react-native-safe-area-context`, `expo-status-bar`
 
 ---
 
@@ -130,76 +105,118 @@ Semua konsep wajib materi **Modul 1: Sintaks & UI Dasar** telah diimplementasika
 
 ```text
 WashUp/
-├── app/                           # File Routing Expo Router
-│   ├── (tabs)/                    # Route Group untuk Bottom Navigation Tabs
-│   │   ├── _layout.tsx            # Bottom Tabs Layout & Active Visual State
-│   │   ├── index.tsx              # 🏠 Halaman Home / Beranda
-│   │   ├── orders.tsx             # 🧺 Halaman Buat Pesanan / Layanan
-│   │   ├── status.tsx             # 📦 Halaman Status Laundry & Stepper
-│   │   ├── history.tsx            # 🕘 Halaman Riwayat Pesanan (Detail Tinggi)
-│   │   └── profile.tsx            # 👤 Halaman Profile Pelanggan (Detail Tinggi)
-│   ├── _layout.tsx                # Root Stack Layout & StatusBar Provider
-│   └── index.tsx                  # Root redirect ke (tabs)
+├── app/                                 # File-based Routing (Expo Router)
+│   ├── (auth)/                          # Route Group Otentikasi
+│   │   ├── _layout.tsx                  # Stack Layout halaman auth
+│   │   └── login.tsx                    # 🔐 Halaman Sign In & Sign Up Supabase
+│   ├── (tabs)/                          # Route Group Bottom Navigation Tabs
+│   │   ├── _layout.tsx                  # Konfigurasi 5 Bottom Tabs WashUp
+│   │   ├── index.tsx                    # 🏠 Beranda (Greeting, Cuaca GPS, Layanan)
+│   │   ├── orders.tsx                   # 🧺 Buat Pesanan (GPS, Kamera, Cloud INSERT)
+│   │   ├── status.tsx                   # 📦 Status Laundry (Stepper, Cloud UPDATE/DELETE, Clipboard)
+│   │   ├── history.tsx                  # 🕘 Riwayat Pesanan (Filter, Search, Receipt Modal)
+│   │   └── profile.tsx                  # 👤 Profil (Image Picker 1:1, SecureStore Vault, Sign Out)
+│   ├── _layout.tsx                      # Root Layout, AuthProvider, OrdersProvider, Route Guard & Splash
+│   └── index.tsx                        # Entry redirect berdasarkan status sesi
 ├── src/
-│   ├── components/                # Reusable Custom Components
-│   │   ├── WashUpLogo.tsx         # Logo Ikon Mesin Cuci + Wordmark WashUp
-│   │   ├── StatusBadge.tsx        # Badge Status Dinamis (Inline Styling)
-│   │   ├── ServiceCard.tsx        # Kartu Katalog Layanan Laundry (.map)
-│   │   ├── OrderCard.tsx          # Kartu Riwayat Pesanan (Typed Props)
-│   │   ├── ProfileMenuItem.tsx    # Baris Menu Profil Reusable (Pressable)
-│   │   ├── CustomButton.tsx       # Tombol Reusable (Primary / Outline / Secondary)
-│   │   └── IconSymbol.tsx         # Wrapper Ikon Konsisten
+│   ├── components/                      # Reusable Custom Components
+│   │   ├── AnimatedSplash.tsx           # 🌊 Animasi Splash 3 Tahap (Gelombang -> Air -> WashUp.)
+│   │   ├── CameraCaptureModal.tsx       # 📷 Modal Kamera Native (Viewfinder 3:4, Flash, Flip, Mute)
+│   │   ├── CustomButton.tsx             # Tombol Reusable (Primary / Secondary / Outline / Ghost)
+│   │   ├── IconSymbol.tsx               # Wrapper Konsisten Ionicons
+│   │   ├── OrderCard.tsx                # Kartu Riwayat Pesanan
+│   │   ├── ProfileMenuItem.tsx          # Baris Menu Pengaturan Profil
+│   │   ├── ServiceCard.tsx              # Kartu Paket Layanan Laundry
+│   │   ├── StatusBadge.tsx              # Badge Status Pesanan Dinamis
+│   │   ├── WashUpLogo.tsx               # Logo Tetesan Air + Wordmark WashUp
+│   │   └── WeatherCard.tsx              # Kartu Cuaca Open-Meteo + Tombol Lokasi GPS
 │   ├── constants/
-│   │   ├── theme.ts               # Design System (Colors, Spacing, Shadows, Radius)
-│   │   └── dummyData.ts           # Array of Objects: Services, Orders, Profile, User
+│   │   ├── dummyData.ts                 # Data Awal Layanan, 5 Pesanan Dummy, & Menu Profil
+│   │   └── theme.ts                     # Design System (Colors, Spacing, Radius, Typography, Shadows)
+│   ├── context/
+│   │   ├── AuthContext.tsx              # Global Auth State, onAuthStateChange, Avatar Sync, Sign Out
+│   │   └── OrdersContext.tsx            # Cloud CRUD PostgreSQL (RLS) + Optimistic UI & Rollback
+│   ├── lib/
+│   │   └── supabase.ts                  # Klien Supabase Singleton & ExpoSecureStoreAdapter
+│   ├── services/
+│   │   ├── locationService.ts           # 📍 Service expo-location (GPS, Reverse Geocode, Haversine)
+│   │   └── weatherService.ts            # 🌤️ Service Open-Meteo API (Promise Timeout & Async/Await)
 │   ├── types/
-│   │   └── laundry.ts             # TypeScript Interfaces & Types
+│   │   ├── laundry.ts                   # Interface Service, Order, CloudLaundryOrderRow, Props
+│   │   └── weather.ts                   # Interface OpenMeteoResponse, WeatherData, WeatherLocation
 │   └── utils/
-│       └── helpers.ts             # Helper Functions: formatRupiah, getStatusStyle, filter
-├── app.json                       # Konfigurasi Expo & Branding WashUp
-├── package.json                   # Dependencies & Scripts
-├── tsconfig.json                  # Konfigurasi TypeScript & Path Alias (@/*)
-├── babel.config.js                # Babel Preset Expo
-├── .gitignore                     # Git Ignore File
-└── README.md                      # Dokumentasi Proyek WashUp
+│       ├── deviceAccess.ts              # Wrapper Aman Haptics, Clipboard, Settings, & Haversine
+│       └── helpers.ts                   # Helper formatRupiah, Estimasi Harga, Filter & Stepper
+├── supabase/
+│   └── schema.sql                       # 🗄️ DDL Tabel `public.laundry_orders` & Policy RLS
+├── .env.example                         # Template Variabel Environment Supabase
+├── .gitignore                           # Pengabaian file sensitif (.env, node_modules, .expo)
+├── app.json                             # Konfigurasi Expo, Plugins & Deskripsi Izin Native
+├── babel.config.js                      # Konfigurasi Babel Preset Expo
+├── package.json                         # Dependensi & Script Proyek
+├── tsconfig.json                        # Konfigurasi TypeScript Strict Mode & Path Alias
+└── README.md                            # Dokumentasi Proyek WashUp
 ```
 
 ---
 
-## 🚀 Panduan Menjalankan Aplikasi (Getting Started)
+## 🚀 Panduan Instalasi & Konfigurasi (Getting Started)
 
 ### Prasyarat
-1. Node.js (versi 18 atau 20 LTS disarankan).
-2. NPM atau Yarn.
-3. Aplikasi **Expo Go** pada smartphone Android / iOS (unduh dari Play Store atau App Store).
+1. **Node.js** (versi 18 atau 20 LTS disarankan) & **npm**.
+2. Akun & proyek **Supabase** aktif (untuk fitur Modul 4: Auth & Database Cloud).
+3. Aplikasi **Expo Go** di perangkat fisik Android / iOS (sangat disarankan agar GPS, Kamera, Galeri, dan Haptics dapat diuji secara penuh).
 
 ### Langkah Instalasi
-1. Buka terminal pada folder project `WashUp`:
+1. **Masuk ke folder proyek `WashUp`**:
    ```bash
    cd WashUp
    ```
 
-2. Instal dependensi:
+2. **Instal seluruh dependensi**:
    ```bash
-   npm install
+   npm install --legacy-peer-deps
    ```
 
-3. Jalankan development server Expo:
+3. **Konfigurasi Environment Supabase (`.env`)**:
+   - Salin file `.env.example` menjadi `.env` di root proyek:
+     ```bash
+     cp .env.example .env
+     ```
+     *(Di Windows PowerShell / CMD, Anda dapat menggunakan `copy .env.example .env`)*
+   - Buka `.env` lalu isi `EXPO_PUBLIC_SUPABASE_URL` dan `EXPO_PUBLIC_SUPABASE_ANON_KEY` dari **Dashboard Supabase → Project Settings → API**:
+     ```env
+     EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+     EXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_your_anon_public_key_here
+     ```
+
+4. **Siapkan Tabel & Row Level Security (RLS) di Supabase**:
+   - Buka **SQL Editor** pada Dashboard Supabase Anda.
+   - Jalankan isi skrip [`supabase/schema.sql`](./supabase/schema.sql) untuk membuat tabel `public.laundry_orders`, indeks, serta kebijakan RLS (`auth.uid() = user_id`).
+
+5. **Verifikasi TypeScript (opsional, direkomendasikan)**:
    ```bash
-   npx expo start
+   npx tsc --noEmit
    ```
 
-4. Buka aplikasi:
-   - **Pada Smartphone (Android/iOS)**: Buka aplikasi **Expo Go**, lalu scan QR code yang muncul di terminal.
-   - **Pada Emulator Android**: Tekan tombol `a` pada keyboard terminal.
-   - **Pada Simulator iOS**: Tekan tombol `i` pada keyboard terminal.
-   - **Pada Browser Web**: Tekan tombol `w` pada keyboard terminal.
+6. **Jalankan Development Server Expo Go (dengan clear cache)**:
+   ```bash
+   npx expo start -c --go
+   ```
+
+7. **Buka aplikasi**:
+   - Scan QR code yang tampil di terminal menggunakan **Expo Go** pada smartphone Android/iOS.
+   - Atau tekan `a` (Emulator Android), `i` (Simulator iOS), atau `w` (Browser Web).
 
 ---
 
-## 📊 Struktur Data & Tipe (TypeScript)
+## 📊 Struktur Data & Skema Database
 
-### 1. Interface `Order`
+### 1. Tabel Cloud `public.laundry_orders` (`supabase/schema.sql`)
+- Dilindungi **Row Level Security (RLS)** untuk seluruh operasi `SELECT`, `INSERT`, `UPDATE`, dan `DELETE` dengan syarat `auth.uid() = user_id`.
+- Kolom utama: `id (uuid)`, `user_id (uuid FK auth.users)`, `order_code`, `customer_name`, `service`, `date`, `amount`, `unit`, `price`, `status`, `notes`, `progress_step (1–4)`, `address` (menyimpan alamat + tag koordinat `[GPS: lat, lng]`), `payment_method`, dan `created_at`.
+
+### 2. Interface `Order` (`src/types/laundry.ts`)
 ```typescript
 export interface Order {
   id: string;
@@ -214,32 +231,15 @@ export interface Order {
   progressStep?: number;
   address?: string;
   paymentMethod?: string;
-}
-```
-
-### 2. Interface `Service`
-```typescript
-export interface Service {
-  id: string;
-  name: string;
-  price: number;
-  unit: string;
-  description: string;
-  icon: string;
-  popular?: boolean;
-  estimatedHours?: number;
-}
-```
-
-### 3. Interface `ProfileMenuItemType`
-```typescript
-export interface ProfileMenuItemType {
-  id: string;
-  title: string;
-  subtitle?: string;
-  icon: string;
-  badge?: string;
-  badgeColor?: string;
+  // Modul 4: Cloud PostgreSQL & RLS
+  cloudId?: string;
+  userId?: string;
+  isCloud?: boolean;
+  createdAt?: string;
+  // Modul 5: Device Access (GPS & Foto Kondisi Cucian)
+  pickupLatitude?: number;
+  pickupLongitude?: number;
+  photoUri?: string;
 }
 ```
 
@@ -247,7 +247,7 @@ export interface ProfileMenuItemType {
 
 ## 👥 Tim Pengembang (Team)
 
-*Praktikum Pemrograman Mobile — Modul 1 (Sintaks & UI Dasar)*
+*Praktikum Pemrograman Mobile — Modul 1 s/d Modul 5*
 
 | No | Nama Anggota | NIM |
 | :---: | :--- | :---: |
@@ -258,6 +258,10 @@ export interface ProfileMenuItemType {
 
 ## 📌 Status Project (Project Status)
 
-- **Modul 1 (Sintaks & UI Dasar)**: **Selesai (100% Selesai)** ✅
-- **Modul Berikutnya**: Persiapan integrasi State Management lanjutan, navigasi bertingkat, dan backend/API simulasi.
+- **Modul 1 (Sintaks & UI Dasar)**: **Selesai** ✅
+- **Modul 2 (Navigasi & State Management / Lifecycle)**: **Selesai** ✅
+- **Modul 3 (Asynchronous Programming & External API)**: **Selesai** ✅
+- **Modul 4 (Database Supabase, RLS & Autentikasi SecureStore)**: **Selesai** ✅
+- **Modul 5 (Device Access: Location, Camera + Mute, Image Picker, Haptics, Clipboard & AnimatedSplash)**: **Selesai** ✅
+- **Status Keseluruhan**: **Selesai hingga Modul 5 (100%)** ✅
 - **Lisensi**: Proyek Akademik — Praktikum Pemrograman Mobile.

@@ -5,7 +5,7 @@
 // (Modul 4: Sinkronisasi Cloud PostgreSQL SELECT, Pull-to-Refresh, & Mode RLS)
 // ============================================================================
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   TextInput,
   Modal,
   RefreshControl,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, SHADOWS, RADIUS } from '../../src/constants/theme';
@@ -25,6 +26,12 @@ import { CustomButton } from '../../src/components/CustomButton';
 import { formatRupiah, filterOrdersByTab } from '../../src/utils/helpers';
 import { Order, HistoryTabFilter } from '../../src/types/laundry';
 import { useOrders } from '../../src/context/OrdersContext';
+import {
+  copyTextToClipboard,
+  triggerLightHaptic,
+  triggerSelectionHaptic,
+  triggerSuccessHaptic,
+} from '../../src/utils/deviceAccess';
 
 // Daftar opsi tab filter (Modul 1: Array of Strings)
 const FILTER_TABS: HistoryTabFilter[] = ['Semua', 'Diproses', 'Selesai', 'Dibatalkan'];
@@ -45,9 +52,24 @@ export default function HistoryScreen() {
   // State Pencarian Teks
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // State Modal Detail Pesanan
+  // State Modal Detail Pesanan & feedback salin Clipboard (Modul 5)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isDetailModalVisible, setIsDetailModalVisible] = useState<boolean>(false);
+  const [copiedField, setCopiedField] = useState<'id' | 'address' | null>(null);
+
+  useEffect(() => {
+    if (!copiedField) return;
+    const timer = setTimeout(() => setCopiedField(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedField]);
+
+  const handleCopyReceiptField = async (value: string, field: 'id' | 'address') => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      await triggerSuccessHaptic();
+      setCopiedField(field);
+    }
+  };
 
   // 1. Eksekusi filter berdasarkan tab aktif (Modul 1: Custom Function + Condition)
   const tabFilteredOrders = filterOrdersByTab(orders, activeTab);
@@ -73,6 +95,8 @@ export default function HistoryScreen() {
 
   // Handler saat kartu pesanan diklik
   const handleOrderPress = (order: Order) => {
+    triggerLightHaptic();
+    setCopiedField(null);
     setSelectedOrder(order);
     setIsDetailModalVisible(true);
   };
@@ -105,7 +129,10 @@ export default function HistoryScreen() {
         {/* Pilihan Mode Data: Semua (+Dummy Modul 1) vs Cloud Saya (RLS Modul 4) */}
         <View style={styles.sourceSwitchRow}>
           <Pressable
-            onPress={() => setDataSourceMode('all')}
+            onPress={() => {
+              triggerSelectionHaptic();
+              setDataSourceMode('all');
+            }}
             style={[
               styles.sourceChip,
               {
@@ -125,7 +152,10 @@ export default function HistoryScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => setDataSourceMode('cloud')}
+            onPress={() => {
+              triggerSelectionHaptic();
+              setDataSourceMode('cloud');
+            }}
             style={[
               styles.sourceChip,
               {
@@ -204,7 +234,10 @@ export default function HistoryScreen() {
               return (
                 <Pressable
                   key={tab}
-                  onPress={() => setActiveTab(tab)}
+                  onPress={() => {
+                    triggerSelectionHaptic();
+                    setActiveTab(tab);
+                  }}
                   style={({ pressed }) => [
                     styles.tabButton,
                     // INLINE STYLING WAJIB: Active tab menggunakan warna primary WashUp
@@ -353,11 +386,33 @@ export default function HistoryScreen() {
                   </Text>
                 </View>
 
+                {selectedOrder.address && (
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Alamat / GPS</Text>
+                    <Text style={[styles.receiptValue, { flex: 1, textAlign: 'right' }]}>
+                      {selectedOrder.address}
+                    </Text>
+                  </View>
+                )}
+
                 {selectedOrder.notes && (
                   <View style={styles.receiptRow}>
                     <Text style={styles.receiptLabel}>Catatan</Text>
                     <Text style={[styles.receiptValue, { flex: 1, textAlign: 'right' }]}>
                       {selectedOrder.notes}
+                    </Text>
+                  </View>
+                )}
+
+                {selectedOrder.photoUri && (
+                  <View style={styles.receiptPhotoBox}>
+                    <Image
+                      source={{ uri: selectedOrder.photoUri }}
+                      style={styles.receiptPhotoThumb}
+                      resizeMode="cover"
+                    />
+                    <Text style={styles.receiptPhotoCaption}>
+                      Lampiran Foto Kondisi Cucian (expo-camera)
                     </Text>
                   </View>
                 )}
@@ -370,6 +425,80 @@ export default function HistoryScreen() {
                     {formatRupiah(selectedOrder.price)}
                   </Text>
                 </View>
+              </View>
+
+              {/* Modul 5 (expo-clipboard): Tombol Salin ID & Alamat/Koordinat */}
+              <View style={styles.clipboardActionsRow}>
+                <Pressable
+                  onPress={() => handleCopyReceiptField(selectedOrder.id, 'id')}
+                  style={({ pressed }) => [
+                    styles.clipboardBtn,
+                    {
+                      backgroundColor:
+                        copiedField === 'id' ? COLORS.statusSuccessBg : COLORS.primarySoft,
+                      borderColor:
+                        copiedField === 'id' ? COLORS.statusSuccessBorder : COLORS.primaryLight,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <IconSymbol
+                    name={copiedField === 'id' ? 'checkmark-circle' : 'copy-outline'}
+                    size={14}
+                    color={copiedField === 'id' ? COLORS.statusSuccess : COLORS.primaryDark}
+                  />
+                  <Text
+                    style={[
+                      styles.clipboardBtnText,
+                      {
+                        color: copiedField === 'id' ? COLORS.statusSuccess : COLORS.primaryDark,
+                      },
+                    ]}
+                  >
+                    {copiedField === 'id' ? 'ID Tersalin!' : 'Salin ID'}
+                  </Text>
+                </Pressable>
+
+                {selectedOrder.address && (
+                  <Pressable
+                    onPress={() =>
+                      handleCopyReceiptField(selectedOrder.address ?? '', 'address')
+                    }
+                    style={({ pressed }) => [
+                      styles.clipboardBtn,
+                      {
+                        backgroundColor:
+                          copiedField === 'address' ? COLORS.statusSuccessBg : COLORS.primarySoft,
+                        borderColor:
+                          copiedField === 'address'
+                            ? COLORS.statusSuccessBorder
+                            : COLORS.primaryLight,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <IconSymbol
+                      name={copiedField === 'address' ? 'checkmark-circle' : 'location-outline'}
+                      size={14}
+                      color={
+                        copiedField === 'address' ? COLORS.statusSuccess : COLORS.primaryDark
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.clipboardBtnText,
+                        {
+                          color:
+                            copiedField === 'address'
+                              ? COLORS.statusSuccess
+                              : COLORS.primaryDark,
+                        },
+                      ]}
+                    >
+                      {copiedField === 'address' ? 'Alamat Tersalin!' : 'Salin Alamat'}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
 
               {/* Tombol Tutup */}
@@ -659,5 +788,48 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.primaryDark,
+  },
+  receiptPhotoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.sm,
+    padding: 8,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  receiptPhotoThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.xs,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  receiptPhotoCaption: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  clipboardActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  clipboardBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+  },
+  clipboardBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

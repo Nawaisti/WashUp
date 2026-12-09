@@ -25,6 +25,9 @@ interface CreateOrderInput {
   notes?: string;
   address: string;
   paymentMethod: string;
+  pickupLatitude?: number;
+  pickupLongitude?: number;
+  photoUri?: string;
 }
 
 interface OrdersContextValue {
@@ -87,7 +90,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isMutating, setIsMutating] = useState<boolean>(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
 
-  // 1. SELECT: Ambil daftar pesanan laundry dari Supabase (terisolasi RLS per user)
+  // 1. SELECT: Ambil daftar pesanan laundry dari Supabase (Defense-in-Depth: filter user_id + RLS)
   const refreshOrders = useCallback(async () => {
     if (!user || !isSupabaseConfigured) {
       setCloudOrders([]);
@@ -101,6 +104,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const { data, error } = await supabase
         .from('laundry_orders')
         .select('*')
+        .eq('user_id', user.id)
         .order('created_at', { ascending: false });
 
       if (error) {
@@ -119,8 +123,9 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [user]);
 
-  // Muat pesanan cloud secara otomatis setiap kali user yang login berganti
+  // Muat pesanan cloud & reset salinan dummy secara otomatis setiap kali user berganti
   useEffect(() => {
+    setDummyOrders([...ORDERS_DATA]);
     if (user) {
       refreshOrders();
     } else {
@@ -129,7 +134,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [user, refreshOrders]);
 
-  // 2. INSERT: Buat pesanan baru (disimpan ke Supabase Cloud & array lokal)
+  // 2. INSERT: Buat pesanan baru (disimpan ke Supabase Cloud & state lokal tanpa mutasi ORDERS_DATA)
   const createOrder = useCallback(
     async (
       input: CreateOrderInput
@@ -160,6 +165,9 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         paymentMethod: input.paymentMethod,
         isCloud: Boolean(user && isSupabaseConfigured),
         userId: user?.id,
+        pickupLatitude: input.pickupLatitude,
+        pickupLongitude: input.pickupLongitude,
+        photoUri: input.photoUri,
       };
 
       // Jika user login & Supabase aktif, simpan ke PostgreSQL Cloud
@@ -194,16 +202,20 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .single();
 
           if (error) {
-            // Rollback Optimistic UI pada cloudOrders, simpan sebagai pesanan lokal agar tidak hilang
+            // Rollback Optimistic UI pada cloudOrders, simpan ke state lokal sesi ini saja (tanpa mutasi global ORDERS_DATA)
             setCloudOrders((prev) => prev.filter((o) => o.id !== newOrderCode));
             const fallbackLocal: Order = { ...optimisticOrder, isCloud: false };
-            ORDERS_DATA.unshift(fallbackLocal);
-            setDummyOrders([...ORDERS_DATA]);
+            setDummyOrders((prev) => [fallbackLocal, ...prev]);
             setCloudError(error.message);
             return { order: fallbackLocal, syncedToCloud: false, error: error.message };
           }
 
-          const createdCloudOrder = mapCloudRowToOrder(data as CloudLaundryOrderRow);
+          const createdCloudOrder: Order = {
+            ...mapCloudRowToOrder(data as CloudLaundryOrderRow),
+            pickupLatitude: input.pickupLatitude,
+            pickupLongitude: input.pickupLongitude,
+            photoUri: input.photoUri,
+          };
           setCloudOrders((prev) =>
             prev.map((o) => (o.id === newOrderCode ? createdCloudOrder : o))
           );
@@ -211,8 +223,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch (err) {
           setCloudOrders((prev) => prev.filter((o) => o.id !== newOrderCode));
           const fallbackLocal: Order = { ...optimisticOrder, isCloud: false };
-          ORDERS_DATA.unshift(fallbackLocal);
-          setDummyOrders([...ORDERS_DATA]);
+          setDummyOrders((prev) => [fallbackLocal, ...prev]);
           const msg = err instanceof Error ? err.message : 'Gagal menyimpan pesanan ke cloud.';
           setCloudError(msg);
           return { order: fallbackLocal, syncedToCloud: false, error: msg };
@@ -221,9 +232,8 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      // Fallback lokal (Modul 1 & 2)
-      ORDERS_DATA.unshift(optimisticOrder);
-      setDummyOrders([...ORDERS_DATA]);
+      // Fallback lokal (hanya pada state sesi aktif)
+      setDummyOrders((prev) => [optimisticOrder, ...prev]);
       return { order: optimisticOrder, syncedToCloud: false };
     },
     [user, cloudOrders, dummyOrders]
@@ -232,6 +242,10 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // 3. UPDATE: Majukan tahapan proses cucian (Optimistic UI + Rollback jika gagal)
   const advanceOrderStatus = useCallback(
     async (targetOrder: Order): Promise<{ success: boolean; error?: string }> => {
+      if (isMutating) {
+        return { success: false, error: 'Sedang memproses perubahan lain...' };
+      }
+
       const currentStep = targetOrder.progressStep ?? 1;
       const nextStep = currentStep >= 4 ? 1 : currentStep + 1;
       const nextStatus: OrderStatus = STEP_TO_STATUS[nextStep] ?? 'Diproses';
@@ -278,7 +292,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      // Update untuk data dummy lokal
+      // Update hanya pada state lokal (tidak memutasi konstanta global ORDERS_DATA)
       setDummyOrders((prev) =>
         prev.map((item) =>
           item.id === targetOrder.id
@@ -286,22 +300,18 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : item
         )
       );
-      const idx = ORDERS_DATA.findIndex((o) => o.id === targetOrder.id);
-      if (idx !== -1) {
-        ORDERS_DATA[idx] = {
-          ...ORDERS_DATA[idx],
-          progressStep: nextStep,
-          status: nextStatus,
-        };
-      }
       return { success: true };
     },
-    [cloudOrders, user]
+    [cloudOrders, user, isMutating]
   );
 
   // 4. DELETE: Hapus pesanan cloud dari PostgreSQL (Optimistic UI + Rollback)
   const cancelOrDeleteOrder = useCallback(
     async (targetOrder: Order): Promise<{ success: boolean; error?: string }> => {
+      if (isMutating) {
+        return { success: false, error: 'Sedang memproses perubahan lain...' };
+      }
+
       if (targetOrder.isCloud && targetOrder.cloudId && user && isSupabaseConfigured) {
         const previousCloudOrders = [...cloudOrders];
 
@@ -334,7 +344,7 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      // Untuk pesanan lokal, tandai sebagai Dibatalkan
+      // Untuk pesanan lokal, tandai sebagai Dibatalkan pada state lokal saja
       setDummyOrders((prev) =>
         prev.map((item) =>
           item.id === targetOrder.id
@@ -342,13 +352,9 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : item
         )
       );
-      const idx = ORDERS_DATA.findIndex((o) => o.id === targetOrder.id);
-      if (idx !== -1) {
-        ORDERS_DATA[idx] = { ...ORDERS_DATA[idx], status: 'Dibatalkan', progressStep: 1 };
-      }
       return { success: true };
     },
-    [cloudOrders, user]
+    [cloudOrders, user, isMutating]
   );
 
   const combinedOrders =

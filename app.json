@@ -6,17 +6,45 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "WashUp membutuhkan akses lokasi untuk menentukan titik penjemputan kurir laundry dan menampilkan cuaca di sekitar Anda.",
+        "NSCameraUsageDescription": "WashUp membutuhkan akses kamera untuk memotret kondisi pakaian atau nota serah terima laundry.",
+        "NSPhotoLibraryUsageDescription": "WashUp membutuhkan akses galeri foto untuk memperbarui foto profil pelanggan."
+      }
     },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#0284C7"
-      }
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ]
     },
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan WashUp mengakses lokasi Anda untuk menentukan alamat penjemputan kurir dan cuaca lokal."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan WashUp menggunakan kamera untuk memotret kondisi pakaian atau nota serah terima laundry."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Izinkan WashUp mengakses galeri foto untuk memilih foto profil pelanggan."
+        }
+      ]
     ],
     "scheme": "washup"
   }

@@ -14,14 +14,16 @@ import {
   Pressable,
   Image,
   ActivityIndicator,
+  Alert,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { COLORS, SHADOWS, RADIUS } from '../../src/constants/theme';
 import { PROFILE_MENU_DATA, CURRENT_USER } from '../../src/constants/dummyData';
 import { ProfileMenuItem } from '../../src/components/ProfileMenuItem';
 import { IconSymbol } from '../../src/components/IconSymbol';
-import { CustomButton } from '../../src/components/CustomButton';
 import { formatRupiah } from '../../src/utils/helpers';
 import { ProfileMenuItemType } from '../../src/types/laundry';
 import { useAuth } from '../../src/context/AuthContext';
@@ -31,6 +33,15 @@ import {
   deleteAuthToken,
   WASHUP_TOKEN_KEY,
 } from '../../src/lib/supabase';
+import {
+  openDeviceSettings,
+  triggerLightHaptic,
+  triggerSuccessHaptic,
+  triggerWarningHaptic,
+} from '../../src/utils/deviceAccess';
+
+const DEFAULT_AVATAR_URI =
+  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -40,11 +51,14 @@ export default function ProfileScreen() {
     userDisplayName,
     userEmail,
     userMembership,
+    userAvatarUri,
+    updateUserAvatar,
     signOut,
   } = useAuth();
 
   // State untuk feedback interaksi menu
   const [activeMenuNotice, setActiveMenuNotice] = useState<string | null>(null);
+  const [isPickingAvatar, setIsPickingAvatar] = useState<boolean>(false);
 
   // Modul 4 (5%): State Brankas Token Terenkripsi (expo-secure-store)
   const [vaultTokenPreview, setVaultTokenPreview] = useState<string | null>(null);
@@ -103,6 +117,7 @@ export default function ProfileScreen() {
     const tokenToStore =
       session?.access_token ?? `WashUpEncryptedToken-${Date.now()}`;
     await saveAuthToken(tokenToStore);
+    await triggerSuccessHaptic();
     const timestamp = formatNowTime();
     await inspectSecureVault(false);
     setVaultStatusText(
@@ -112,18 +127,80 @@ export default function ProfileScreen() {
   };
 
   const handleLoadVaultToken = async () => {
+    await triggerLightHaptic();
     await inspectSecureVault(true);
   };
 
   const handleWipeVaultToken = async () => {
     await deleteAuthToken();
+    await triggerWarningHaptic();
     const timestamp = formatNowTime();
     await inspectSecureVault(false);
     setVaultStatusText('Token telah dihapus. Tidak ada token tersimpan di brankas.');
     setActiveMenuNotice(`Token di brankas expo-secure-store berhasil dihapus (${timestamp})`);
   };
 
-  const handleSignOutPress = async () => {
+  // Modul 5 (expo-image-picker): Pilih foto profil 1:1 dari galeri & sinkronkan ke Beranda
+  const handlePickProfilePhoto = async () => {
+    if (isPickingAvatar) return;
+    await triggerLightHaptic();
+    setIsPickingAvatar(true);
+
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        await triggerWarningHaptic();
+        const deniedMsg = permission.canAskAgain
+          ? 'Izin akses galeri foto ditolak. Izinkan akses galeri untuk mengganti foto profil.'
+          : 'Izin galeri ditolak permanen. Buka Pengaturan Perangkat untuk mengaktifkannya.';
+        setActiveMenuNotice(deniedMsg);
+
+        if (Platform.OS !== 'web') {
+          Alert.alert(
+            'Izin Galeri Diperlukan',
+            deniedMsg,
+            permission.canAskAgain
+              ? [{ text: 'Tutup', style: 'cancel' }]
+              : [
+                  { text: 'Batal', style: 'cancel' },
+                  { text: 'Buka Pengaturan', onPress: () => openDeviceSettings() },
+                ]
+          );
+        }
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.75,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const pickedUri = result.assets[0].uri;
+        await updateUserAvatar(pickedUri);
+        await triggerSuccessHaptic();
+        setActiveMenuNotice('Foto profil berhasil diperbarui dan disinkronkan ke Beranda!');
+      }
+    } catch (err) {
+      await triggerWarningHaptic();
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memilih foto profil dari galeri.';
+      setActiveMenuNotice(msg);
+    } finally {
+      setIsPickingAvatar(false);
+    }
+  };
+
+  const handleResetProfilePhoto = async () => {
+    await triggerLightHaptic();
+    await updateUserAvatar(null);
+    setActiveMenuNotice('Foto profil dikembalikan ke avatar bawaan.');
+  };
+
+  const executeSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
     try {
@@ -133,8 +210,40 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleSignOutPress = async () => {
+    if (signingOut) return;
+    await triggerWarningHaptic();
+
+    if (Platform.OS === 'web') {
+      const confirmed =
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm('Keluar dan kunci sesi aplikasi WashUp?')
+          : true;
+      if (confirmed) {
+        await executeSignOut();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Konfirmasi Keluar',
+      'Apakah Anda yakin ingin keluar dan menghapus sesi terenkripsi dari perangkat ini?',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Keluar',
+          style: 'destructive',
+          onPress: () => {
+            executeSignOut();
+          },
+        },
+      ]
+    );
+  };
+
   // Handler saat item menu ditekan (Modul 1: Function + Pressable)
   const handleMenuPress = (item: ProfileMenuItemType) => {
+    triggerLightHaptic();
     if (item.title === 'Riwayat Pesanan') {
       router.push('/(tabs)/history' as any);
       return;
@@ -170,42 +279,52 @@ export default function ProfileScreen() {
         {/* ================================================================ */}
         <View style={[styles.profileCard, SHADOWS.card]}>
           <View style={styles.avatarSection}>
-            {/* Avatar menggunakan Komponen Image (Modul 1: Image) */}
-            <View style={styles.avatarWrapper}>
+            {/* Avatar menggunakan Komponen Image (Modul 1 & Modul 5: expo-image-picker 1:1) */}
+            <Pressable
+              onPress={handlePickProfilePhoto}
+              disabled={isPickingAvatar}
+              style={styles.avatarWrapper}
+              accessibilityLabel="Ubah foto profil dari galeri"
+            >
               <Image
                 source={{
-                  uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+                  uri: userAvatarUri || DEFAULT_AVATAR_URI,
                 }}
                 style={styles.avatarImage}
-                defaultSource={{
-                  uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
-                }}
               />
-              <Pressable
-                onPress={() => setActiveMenuNotice('Ubah Foto Profil')}
-                style={styles.editAvatarBadge}
-              >
-                <IconSymbol name="camera" size={12} color="#FFFFFF" />
-              </Pressable>
-            </View>
+              <View style={styles.editAvatarBadge}>
+                {isPickingAvatar ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <IconSymbol name="camera" size={12} color="#FFFFFF" />
+                )}
+              </View>
+            </Pressable>
 
             {/* Nama & Email */}
             <View style={styles.userInfo}>
               <View style={styles.nameRow}>
                 <Text style={styles.userName} numberOfLines={1}>
-                  {userDisplayName}
+                  {userDisplayName || 'Pelanggan WashUp'}
                 </Text>
                 <View style={styles.memberBadge}>
                   <IconSymbol name="ribbon-outline" size={12} color="#D97706" />
-                  <Text style={styles.memberBadgeText}>{userMembership}</Text>
+                  <Text style={styles.memberBadgeText}>{userMembership || 'Member'}</Text>
                 </View>
               </View>
               <Text style={styles.userEmail} numberOfLines={1}>
                 {userEmail}
               </Text>
-              <Text style={styles.userPhone} numberOfLines={1}>
-                {user?.id ? `UID: ${user.id.slice(0, 18)}...` : CURRENT_USER.phone}
-              </Text>
+              <View style={styles.userSubMetaRow}>
+                <Text style={styles.userPhone} numberOfLines={1}>
+                  {user?.id ? `UID: ${user.id.slice(0, 16)}...` : CURRENT_USER.phone}
+                </Text>
+                {userAvatarUri && (
+                  <Pressable onPress={handleResetProfilePhoto} style={styles.resetPhotoChip}>
+                    <Text style={styles.resetPhotoChipText}>Reset Foto</Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
           </View>
 
@@ -432,7 +551,7 @@ export default function ProfileScreen() {
         <View style={styles.footerContainer}>
           <Text style={styles.footerAppName}>WashUp Mobile</Text>
           <Text style={styles.footerVersion}>
-            Versi 1.0.0 • Modul 1–4: UI, Navigasi, Async API, Database & Autentikasi
+            Versi 1.0.0 • Modul 1–5: UI, Navigasi, Async API, Auth Cloud & Device Access
           </Text>
           <Text style={styles.footerCopyright}>
             Praktikum Pemrograman Mobile © 2026
@@ -554,6 +673,26 @@ const styles = StyleSheet.create({
   userPhone: {
     fontSize: 12,
     color: COLORS.textMuted,
+    flexShrink: 1,
+  },
+  userSubMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  resetPhotoChip: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.full,
+  },
+  resetPhotoChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   divider: {
     height: 1,

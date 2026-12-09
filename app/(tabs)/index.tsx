@@ -25,53 +25,108 @@ import { StatusBadge } from '../../src/components/StatusBadge';
 import { IconSymbol } from '../../src/components/IconSymbol';
 import { Service } from '../../src/types/laundry';
 import { WeatherCard } from '../../src/components/WeatherCard';
-import { fetchWeather } from '../../src/services/weatherService';
-import { WeatherData, WeatherStatus } from '../../src/types/weather';
+import { fetchWeather, WASHUP_LOCATION } from '../../src/services/weatherService';
+import { WeatherData, WeatherLocation, WeatherStatus } from '../../src/types/weather';
+import { requestAndFetchCurrentLocation } from '../../src/services/locationService';
+import {
+  triggerLightHaptic,
+  triggerSuccessHaptic,
+  triggerWarningHaptic,
+} from '../../src/utils/deviceAccess';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrders } from '../../src/context/OrdersContext';
 
+const DEFAULT_AVATAR_URI =
+  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
+
 export default function HomeScreen() {
   const router = useRouter();
-  const { userDisplayName, userEmail } = useAuth();
+  const { userDisplayName, userEmail, userAvatarUri } = useAuth();
   const { orders, cloudOrders, refreshOrders, isLoadingCloud } = useOrders();
 
-  // Modul 3: state permintaan API cuaca (loading -> success / error)
+  // Modul 3 & Modul 5: state permintaan API cuaca + opsi lokasi GPS perangkat
+  const [activeWeatherLocation, setActiveWeatherLocation] =
+    useState<WeatherLocation>(WASHUP_LOCATION);
+  const [isUsingGpsWeather, setIsUsingGpsWeather] = useState<boolean>(false);
+  const [isLocatingWeather, setIsLocatingWeather] = useState<boolean>(false);
+  const [weatherGpsNotice, setWeatherGpsNotice] = useState<string | null>(null);
   const [weatherStatus, setWeatherStatus] = useState<WeatherStatus>('loading');
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
   // Modul 3: memanggil fungsi async dan menangani Promise dengan .then() / .catch()
-  const loadWeather = useCallback((isActive: () => boolean = () => true) => {
-    setWeatherStatus('loading');
-    setWeatherError(null);
+  const loadWeather = useCallback(
+    (
+      isActive: () => boolean = () => true,
+      targetLocation: WeatherLocation = activeWeatherLocation
+    ) => {
+      setWeatherStatus('loading');
+      setWeatherError(null);
 
-    fetchWeather()
-      .then((data) => {
-        if (!isActive()) return;
-        setWeatherData(data);
-        setWeatherStatus('success');
-      })
-      .catch((error: Error) => {
-        if (!isActive()) return;
-        setWeatherError(error.message);
-        setWeatherStatus('error');
-      });
-  }, []);
+      fetchWeather(targetLocation)
+        .then((data) => {
+          if (!isActive()) return;
+          setWeatherData(data);
+          setWeatherStatus('success');
+        })
+        .catch((error: Error) => {
+          if (!isActive()) return;
+          setWeatherError(error.message);
+          setWeatherStatus('error');
+        });
+    },
+    [activeWeatherLocation]
+  );
 
   // Ambil data cuaca sekali saat layar Home dimuat (abaikan hasil jika layar sudah unmount)
   useEffect(() => {
     let mounted = true;
-    loadWeather(() => mounted);
+    loadWeather(() => mounted, activeWeatherLocation);
     return () => {
       mounted = false;
     };
-  }, [loadWeather]);
+  }, [loadWeather, activeWeatherLocation]);
+
+  // Modul 5: Gunakan GPS perangkat untuk memperbarui lokasi cuaca Open-Meteo
+  const handleUseGpsWeather = async () => {
+    if (isLocatingWeather) return;
+    await triggerLightHaptic();
+    setIsLocatingWeather(true);
+    setWeatherGpsNotice(null);
+
+    const outcome = await requestAndFetchCurrentLocation();
+    setIsLocatingWeather(false);
+
+    if (outcome.status === 'granted') {
+      await triggerSuccessHaptic();
+      const gpsLocation: WeatherLocation = {
+        name: outcome.data.cityOrArea,
+        area: outcome.data.formattedAddress,
+        latitude: outcome.data.latitude,
+        longitude: outcome.data.longitude,
+        timezone: 'auto',
+      };
+      setActiveWeatherLocation(gpsLocation);
+      setIsUsingGpsWeather(true);
+      setWeatherGpsNotice(null);
+    } else {
+      await triggerWarningHaptic();
+      setWeatherGpsNotice(outcome.message);
+    }
+  };
+
+  const handleResetDefaultWeather = async () => {
+    await triggerLightHaptic();
+    setIsUsingGpsWeather(false);
+    setWeatherGpsNotice(null);
+    setActiveWeatherLocation(WASHUP_LOCATION);
+  };
 
   // Pull-to-refresh untuk menyegarkan data pesanan Cloud Supabase & cuaca Modul 3
   const handlePullToRefresh = useCallback(async () => {
-    loadWeather();
+    loadWeather(() => true, activeWeatherLocation);
     await refreshOrders();
-  }, [loadWeather, refreshOrders]);
+  }, [loadWeather, activeWeatherLocation, refreshOrders]);
 
   // Pesanan aktif yang sedang berlangsung (prioritaskan pesanan Cloud terbaru atau #WU0067)
   const activeOrder =
@@ -81,16 +136,19 @@ export default function HomeScreen() {
 
   // Handler saat kartu layanan diklik
   const handleServicePress = (service: Service) => {
+    triggerLightHaptic();
     router.push('/(tabs)/orders' as any);
   };
 
   // Handler saat tombol Pesan Sekarang di banner diklik
   const handleOrderNow = () => {
+    triggerLightHaptic();
     router.push('/(tabs)/orders' as any);
   };
 
   // Handler saat kartu pesanan aktif diklik
   const handleActiveOrderPress = () => {
+    triggerLightHaptic();
     router.push({
       pathname: '/(tabs)/status',
       params: { orderId: activeOrder.id },
@@ -120,9 +178,12 @@ export default function HomeScreen() {
             {/* Logo WashUp */}
             <WashUpLogo size="medium" />
 
-            {/* Quick Profile Avatar Shortcut (Modul 1: Image) */}
+            {/* Quick Profile Avatar Shortcut (Modul 1: Image & Modul 5: Sync Image Picker) */}
             <Pressable
-              onPress={() => router.push('/(tabs)/profile' as any)}
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/(tabs)/profile' as any);
+              }}
               style={({ pressed }) => [
                 styles.avatarCircle,
                 { opacity: pressed ? 0.8 : 1 },
@@ -130,7 +191,7 @@ export default function HomeScreen() {
             >
               <Image
                 source={{
-                  uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80',
+                  uri: userAvatarUri || DEFAULT_AVATAR_URI,
                 }}
                 style={styles.avatarImage}
               />
@@ -183,13 +244,23 @@ export default function HomeScreen() {
         </View>
 
         {/* ================================================================== */}
-        {/* CUACA (Modul 3: data dari Open-Meteo API, informasi pendukung)    */}
+        {/* CUACA (Modul 3 Open-Meteo + Modul 5 Opsional GPS Lokasi Perangkat) */}
         {/* ================================================================== */}
         <WeatherCard
           status={weatherStatus}
           data={weatherData}
           errorMessage={weatherError}
-          onRetry={() => loadWeather()}
+          onRetry={() => loadWeather(() => true, activeWeatherLocation)}
+          locationTitle={
+            isUsingGpsWeather
+              ? `Cuaca di ${activeWeatherLocation.name}`
+              : 'Cuaca di UMM, Malang'
+          }
+          isUsingGps={isUsingGpsWeather}
+          isLocatingGps={isLocatingWeather}
+          gpsNotice={weatherGpsNotice}
+          onUseGpsLocation={handleUseGpsWeather}
+          onResetDefaultLocation={handleResetDefaultWeather}
         />
 
         {/* ================================================================== */}

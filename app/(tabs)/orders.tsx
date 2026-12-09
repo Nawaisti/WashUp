@@ -5,7 +5,7 @@
 // (Modul 4: Supabase PostgreSQL INSERT ke tabel laundry_orders dengan user_id RLS)
 // ============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,6 +16,8 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -25,6 +27,21 @@ import { Service } from '../../src/types/laundry';
 import { formatRupiah, calculateEstimatedPrice } from '../../src/utils/helpers';
 import { IconSymbol } from '../../src/components/IconSymbol';
 import { CustomButton } from '../../src/components/CustomButton';
+import { CameraCaptureModal } from '../../src/components/CameraCaptureModal';
+import {
+  buildOrderAddressWithCoords,
+  requestAndFetchCurrentLocation,
+  WASHUP_OUTLET_LOCATION,
+  type PickupLocationResult,
+} from '../../src/services/locationService';
+import {
+  formatDistanceLabel,
+  openDeviceSettings,
+  triggerLightHaptic,
+  triggerSelectionHaptic,
+  triggerSuccessHaptic,
+  triggerWarningHaptic,
+} from '../../src/utils/deviceAccess';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrders } from '../../src/context/OrdersContext';
 
@@ -34,15 +51,37 @@ export default function CreateOrderScreen() {
   const { createOrder, isMutating } = useOrders();
 
   // State Form Input (Modul 1: Variables & Local State)
-  const [customerName, setCustomerName] = useState<string>(userDisplayName || 'Andi Pratama');
+  const [customerName, setCustomerName] = useState<string>(userDisplayName || '');
   const [selectedService, setSelectedService] = useState<Service>(SERVICES_DATA[1]); // Default: Cuci + Setrika
   const [weight, setWeight] = useState<string>('3');
   const [notes, setNotes] = useState<string>('');
   const [pickupOption, setPickupOption] = useState<'antar' | 'jemput'>('antar');
+
+  // Modul 5 (expo-location): Alamat & titik koordinat GPS penjemputan
+  const [pickupAddress, setPickupAddress] = useState<string>('');
+  const [pickupLocation, setPickupLocation] = useState<PickupLocationResult | null>(null);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [locationDeniedPermanent, setLocationDeniedPermanent] = useState<boolean>(false);
+
+  // Modul 5 (expo-camera): Foto kondisi pakaian / nota serah terima
+  const [laundryPhotoUri, setLaundryPhotoUri] = useState<string | null>(null);
+  const [isCameraModalVisible, setIsCameraModalVisible] = useState<boolean>(false);
+
   const [isSuccessModalVisible, setIsSuccessModalVisible] = useState<boolean>(false);
   const [submittedOrderId, setSubmittedOrderId] = useState<string>('');
   const [syncedToCloud, setSyncedToCloud] = useState<boolean>(false);
   const [cloudNoticeError, setCloudNoticeError] = useState<string | null>(null);
+  const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   // Sinkronkan nama pelanggan default dengan user yang sedang login (Modul 4)
   useEffect(() => {
@@ -55,24 +94,59 @@ export default function CreateOrderScreen() {
   const numericWeight = parseFloat(weight.replace(',', '.')) || 0;
   const estimatedPrice = calculateEstimatedPrice(selectedService.price, numericWeight);
 
-  // Handler saat form disubmit (Modul 1 & Modul 4: Supabase INSERT)
+  // Modul 5 (expo-location): Ambil koordinat GPS & reverse geocoding alamat penjemputan
+  const handleDetectGpsLocation = async () => {
+    if (isLocating) return;
+    await triggerLightHaptic();
+    setIsLocating(true);
+    setLocationNotice(null);
+    setLocationDeniedPermanent(false);
+
+    const outcome = await requestAndFetchCurrentLocation();
+    setIsLocating(false);
+
+    if (outcome.status === 'granted') {
+      await triggerSuccessHaptic();
+      setPickupLocation(outcome.data);
+      setPickupAddress(outcome.data.formattedAddress);
+      setLocationNotice(null);
+      setLocationDeniedPermanent(false);
+    } else if (outcome.status === 'denied') {
+      await triggerWarningHaptic();
+      setLocationNotice(outcome.message);
+      setLocationDeniedPermanent(!outcome.canAskAgain);
+    } else {
+      await triggerWarningHaptic();
+      setLocationNotice(outcome.message);
+      setLocationDeniedPermanent(false);
+    }
+  };
+
+  // Handler saat form disubmit (Modul 1, Modul 4 Supabase INSERT, & Modul 5 GPS/Kamera/Haptics)
   const handleSubmitOrder = async () => {
-    if (isMutating) return;
+    if (isMutating || isRedirecting) return;
 
     const cleanCustomerName = customerName.trim();
     if (!cleanCustomerName) {
+      await triggerWarningHaptic();
       Alert.alert('Perhatian', 'Silakan masukkan nama pelanggan.');
       return;
     }
     if (numericWeight <= 0) {
+      await triggerWarningHaptic();
       Alert.alert('Perhatian', 'Silakan masukkan berat atau jumlah laundry yang valid.');
       return;
     }
 
+    const basePickupAddress =
+      pickupOption === 'antar'
+        ? pickupAddress.trim() || 'Layanan Kurir Antar-Jemput ke Alamat Pelanggan'
+        : `Antar Mandiri ke ${WASHUP_OUTLET_LOCATION.name}`;
+
     const addressText =
       pickupOption === 'antar'
-        ? 'Layanan Kurir Antar-Jemput ke Alamat Pelanggan'
-        : 'Antar Mandiri ke Outlet WashUp';
+        ? buildOrderAddressWithCoords(basePickupAddress, pickupLocation)
+        : basePickupAddress;
 
     const result = await createOrder({
       customerName: cleanCustomerName,
@@ -83,18 +157,52 @@ export default function CreateOrderScreen() {
       notes: notes.trim() || undefined,
       address: addressText,
       paymentMethod: 'WashPay',
+      pickupLatitude: pickupOption === 'antar' ? pickupLocation?.latitude : undefined,
+      pickupLongitude: pickupOption === 'antar' ? pickupLocation?.longitude : undefined,
+      photoUri: laundryPhotoUri ?? undefined,
     });
+
+    if (result.syncedToCloud) {
+      await triggerSuccessHaptic();
+    } else {
+      await triggerWarningHaptic();
+    }
 
     setSubmittedOrderId(result.order.id);
     setSyncedToCloud(result.syncedToCloud);
     setCloudNoticeError(result.error ?? null);
     setIsSuccessModalVisible(true);
+    setIsRedirecting(true);
+
+    // Bersihkan form lalu arahkan otomatis ke halaman Status agar pesanan baru langsung terlihat
+    setWeight('3');
+    setNotes('');
+    setLaundryPhotoUri(null);
+
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+    }
+
+    redirectTimerRef.current = setTimeout(() => {
+      setIsRedirecting(false);
+      setIsSuccessModalVisible(false);
+      router.replace({
+        pathname: '/(tabs)/status',
+        params: {
+          orderId: result.order.id,
+          newlyCreated: '1',
+          synced: result.syncedToCloud ? '1' : '0',
+        },
+      });
+    }, 380);
   };
 
   const handleResetForm = () => {
+    triggerLightHaptic();
     setIsSuccessModalVisible(false);
     setWeight('3');
     setNotes('');
+    setLaundryPhotoUri(null);
     setCloudNoticeError(null);
   };
 
@@ -234,7 +342,10 @@ export default function CreateOrderScreen() {
                 return (
                   <Pressable
                     key={srv.id}
-                    onPress={() => setSelectedService(srv)}
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      setSelectedService(srv);
+                    }}
                     style={({ pressed }) => [
                       styles.serviceOptionCard,
                       // INLINE STYLING: Border dan Background berubah berdasarkan status terpilih
@@ -319,7 +430,10 @@ export default function CreateOrderScreen() {
 
             <View style={styles.optionRow}>
               <Pressable
-                onPress={() => setPickupOption('antar')}
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setPickupOption('antar');
+                }}
                 style={[
                   styles.optionButton,
                   // INLINE STYLING: Active state
@@ -345,7 +459,10 @@ export default function CreateOrderScreen() {
               </Pressable>
 
               <Pressable
-                onPress={() => setPickupOption('jemput')}
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setPickupOption('jemput');
+                }}
                 style={[
                   styles.optionButton,
                   // INLINE STYLING: Active state
@@ -370,6 +487,187 @@ export default function CreateOrderScreen() {
                 </Text>
               </Pressable>
             </View>
+          </View>
+
+          {/* ============================================================== */}
+          {/* FORM SECTION 4B: MODUL 5 - ALAMAT & TITIK GPS (expo-location)  */}
+          {/* ============================================================== */}
+          {pickupOption === 'antar' && (
+            <View style={styles.formGroup}>
+              <View style={styles.sectionHeaderInline}>
+                <View style={styles.labelRowInline}>
+                  <IconSymbol name="location-outline" size={16} color={COLORS.primary} />
+                  <Text style={styles.inputLabel}>Alamat & Titik GPS Penjemputan</Text>
+                </View>
+
+                <Pressable
+                  onPress={handleDetectGpsLocation}
+                  disabled={isLocating}
+                  style={({ pressed }) => [
+                    styles.gpsActionChip,
+                    { opacity: isLocating ? 0.65 : pressed ? 0.85 : 1 },
+                  ]}
+                >
+                  {isLocating ? (
+                    <ActivityIndicator size="small" color={COLORS.primaryDark} />
+                  ) : (
+                    <IconSymbol name="navigate-outline" size={14} color={COLORS.primaryDark} />
+                  )}
+                  <Text style={styles.gpsActionChipText}>
+                    {isLocating ? 'Mengambil GPS...' : 'Ambil Titik GPS'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <TextInput
+                style={[styles.textInput, styles.addressInput]}
+                placeholder="Ketik alamat penjemputan atau tekan 'Ambil Titik GPS'"
+                placeholderTextColor={COLORS.textMuted}
+                value={pickupAddress}
+                onChangeText={setPickupAddress}
+                multiline
+                numberOfLines={2}
+                textAlignVertical="top"
+              />
+
+              {/* Kartu Koordinat GPS & Estimasi Jarak Haversine */}
+              {pickupLocation && (
+                <View style={styles.gpsResultCard}>
+                  <View style={styles.gpsResultHeader}>
+                    <View style={styles.gpsStatusPill}>
+                      <IconSymbol name="checkmark-circle" size={13} color={COLORS.statusSuccess} />
+                      <Text style={styles.gpsStatusPillText}>GPS Terkunci</Text>
+                    </View>
+                    <Text style={styles.gpsTimestampText}>{pickupLocation.capturedAt}</Text>
+                  </View>
+
+                  <View style={styles.gpsMetricsRow}>
+                    <View style={styles.gpsMetricItem}>
+                      <Text style={styles.gpsMetricLabel}>Koordinat</Text>
+                      <Text style={styles.gpsMetricValue} numberOfLines={1}>
+                        {pickupLocation.latitude.toFixed(5)}, {pickupLocation.longitude.toFixed(5)}
+                      </Text>
+                    </View>
+
+                    <View style={styles.gpsMetricDivider} />
+
+                    <View style={styles.gpsMetricSmall}>
+                      <Text style={styles.gpsMetricLabel}>Akurasi</Text>
+                      <Text style={styles.gpsMetricValue}>
+                        {pickupLocation.accuracyMeters !== null
+                          ? `±${pickupLocation.accuracyMeters} m`
+                          : 'Standar'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.gpsMetricDivider} />
+
+                    <View style={styles.gpsMetricSmall}>
+                      <Text style={styles.gpsMetricLabel}>Ke Outlet</Text>
+                      <Text style={styles.gpsMetricValue}>
+                        {formatDistanceLabel(pickupLocation.distanceKmFromOutlet)}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* Penanganan Izin Lokasi Ditolak / Error Tanpa Crash */}
+              {locationNotice && (
+                <View style={styles.locationWarningCard}>
+                  <IconSymbol name="warning-outline" size={16} color={COLORS.statusWarning} />
+                  <View style={styles.locationWarningContent}>
+                    <Text style={styles.locationWarningText}>{locationNotice}</Text>
+                    {locationDeniedPermanent && (
+                      <Pressable onPress={openDeviceSettings} style={styles.openSettingsBtn}>
+                        <IconSymbol name="settings-outline" size={13} color={COLORS.primaryDark} />
+                        <Text style={styles.openSettingsBtnText}>Buka Pengaturan Perangkat</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* ============================================================== */}
+          {/* FORM SECTION 4C: MODUL 5 - FOTO KONDISI CUCIAN (expo-camera)   */}
+          {/* ============================================================== */}
+          <View style={styles.formGroup}>
+            <View style={styles.labelRow}>
+              <IconSymbol name="camera-outline" size={16} color={COLORS.primary} />
+              <Text style={styles.inputLabel}>Foto Kondisi Pakaian / Nota (Opsional)</Text>
+            </View>
+
+            {laundryPhotoUri ? (
+              <View style={[styles.photoPreviewCard, SHADOWS.subtle]}>
+                <Image
+                  source={{ uri: laundryPhotoUri }}
+                  style={styles.photoPreviewThumb}
+                  resizeMode="cover"
+                />
+                <View style={styles.photoPreviewBody}>
+                  <View style={styles.photoBadgeRow}>
+                    <IconSymbol name="checkmark-circle" size={14} color={COLORS.statusSuccess} />
+                    <Text style={styles.photoBadgeTitle}>Foto Cucian Terlampir</Text>
+                  </View>
+                  <Text style={styles.photoPreviewHint}>
+                    Siap digunakan sebagai dokumentasi awal kondisi pakaian atau nota serah terima.
+                  </Text>
+                  <View style={styles.photoActionRow}>
+                    <Pressable
+                      onPress={() => {
+                        triggerLightHaptic();
+                        setIsCameraModalVisible(true);
+                      }}
+                      style={({ pressed }) => [
+                        styles.photoActionBtnSecondary,
+                        { opacity: pressed ? 0.8 : 1 },
+                      ]}
+                    >
+                      <IconSymbol name="camera-outline" size={14} color={COLORS.primaryDark} />
+                      <Text style={styles.photoActionBtnSecondaryText}>Foto Ulang</Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        triggerLightHaptic();
+                        setLaundryPhotoUri(null);
+                      }}
+                      style={({ pressed }) => [
+                        styles.photoActionBtnDanger,
+                        { opacity: pressed ? 0.8 : 1 },
+                      ]}
+                    >
+                      <IconSymbol name="trash-outline" size={14} color={COLORS.statusDanger} />
+                      <Text style={styles.photoActionBtnDangerText}>Hapus</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  triggerLightHaptic();
+                  setIsCameraModalVisible(true);
+                }}
+                style={({ pressed }) => [
+                  styles.cameraPromptCard,
+                  { opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <View style={styles.cameraPromptIconCircle}>
+                  <IconSymbol name="camera-outline" size={22} color={COLORS.primary} />
+                </View>
+                <View style={styles.cameraPromptTextCol}>
+                  <Text style={styles.cameraPromptTitle}>Ambil Foto Cucian / Nota</Text>
+                  <Text style={styles.cameraPromptSub}>
+                    Dokumentasikan pakaian bernoda atau jumlah item dengan kamera (expo-camera)
+                  </Text>
+                </View>
+                <IconSymbol name="chevron-forward" size={18} color={COLORS.primary} />
+              </Pressable>
+            )}
           </View>
 
           {/* ============================================================== */}
@@ -434,16 +732,29 @@ export default function CreateOrderScreen() {
           {/* ============================================================== */}
           <View style={styles.submitSection}>
             <CustomButton
-              title={isMutating ? 'Menyimpan ke Cloud...' : 'Pesan Sekarang'}
+              title={
+                isMutating
+                  ? 'Menyimpan ke Cloud...'
+                  : isRedirecting
+                  ? 'Membuka Halaman Status...'
+                  : 'Pesan Sekarang'
+              }
               onPress={handleSubmitOrder}
               variant="primary"
               size="large"
               icon="send"
-              disabled={isMutating}
+              disabled={isMutating || isRedirecting}
             />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Modal Kamera Native (Modul 5: expo-camera) */}
+      <CameraCaptureModal
+        visible={isCameraModalVisible}
+        onClose={() => setIsCameraModalVisible(false)}
+        onPhotoCaptured={(uri) => setLaundryPhotoUri(uri)}
+      />
     </SafeAreaView>
   );
 }
@@ -702,6 +1013,244 @@ const styles = StyleSheet.create({
   optionButtonText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  sectionHeaderInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 8,
+  },
+  labelRowInline: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  gpsActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.statusProcessBorder,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.full,
+  },
+  gpsActionChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  addressInput: {
+    minHeight: 62,
+    paddingTop: 12,
+  },
+  gpsResultCard: {
+    marginTop: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+    borderRadius: RADIUS.md,
+    padding: 12,
+  },
+  gpsResultHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  gpsStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.statusSuccessBg,
+    borderWidth: 1,
+    borderColor: COLORS.statusSuccessBorder,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.full,
+  },
+  gpsStatusPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.statusSuccess,
+  },
+  gpsTimestampText: {
+    fontSize: 10,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+  },
+  gpsMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gpsMetricItem: {
+    flex: 1.5,
+    minWidth: 0,
+  },
+  gpsMetricSmall: {
+    flex: 0.8,
+    minWidth: 0,
+  },
+  gpsMetricDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: COLORS.primaryLight,
+  },
+  gpsMetricLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    textTransform: 'uppercase',
+    marginBottom: 2,
+  },
+  gpsMetricValue: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  locationWarningCard: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: COLORS.statusWarningBg,
+    borderWidth: 1,
+    borderColor: COLORS.statusWarningBorder,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  locationWarningContent: {
+    flex: 1,
+  },
+  locationWarningText: {
+    fontSize: 11,
+    color: '#92400E',
+    lineHeight: 16,
+  },
+  openSettingsBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.full,
+  },
+  openSettingsBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  cameraPromptCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primaryLight,
+    borderStyle: 'dashed',
+    borderRadius: RADIUS.md,
+    padding: 14,
+    gap: 12,
+  },
+  cameraPromptIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.primarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cameraPromptTextCol: {
+    flex: 1,
+  },
+  cameraPromptTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginBottom: 2,
+  },
+  cameraPromptSub: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    lineHeight: 15,
+  },
+  photoPreviewCard: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: 12,
+    gap: 12,
+    alignItems: 'center',
+  },
+  photoPreviewThumb: {
+    width: 78,
+    height: 78,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  photoPreviewBody: {
+    flex: 1,
+  },
+  photoBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 3,
+  },
+  photoBadgeTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  photoPreviewHint: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    lineHeight: 15,
+    marginBottom: 8,
+  },
+  photoActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  photoActionBtnSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primaryLight,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.sm,
+  },
+  photoActionBtnSecondaryText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  photoActionBtnDanger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.statusDangerBg,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.sm,
+  },
+  photoActionBtnDangerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.statusDanger,
   },
   estimateCard: {
     backgroundColor: COLORS.surface,
