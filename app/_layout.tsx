@@ -1,29 +1,44 @@
 // ============================================================================
 // WashUp - Root Layout & Route Protection Guard (Expo Router)
 // (Modul 4: Global AuthProvider, OrdersProvider, & Navigation Guards useSegments)
+// (Modul 6: Notification Handler & Deep-Link Listeners Foreground/Tap/Cold-Start)
 // ============================================================================
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { OrdersProvider } from '../src/context/OrdersContext';
 import { COLORS } from '../src/constants/theme';
 import { WashUpLogo } from '../src/components/WashUpLogo';
 import { AnimatedSplash } from '../src/components/AnimatedSplash';
+import {
+  configureNotificationHandler,
+  resolveNotificationRoute,
+  type ResolvedNotificationRoute,
+} from '../src/lib/notificationService';
+
+// Konfigurasi tampilan notifikasi saat aplikasi sedang terbuka (foreground)
+configureNotificationHandler();
 
 function RootNavigationGuard() {
   const { user, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
   const [hasFinishedSplash, setHasFinishedSplash] = useState<boolean>(false);
+  const [pendingNotificationRoute, setPendingNotificationRoute] =
+    useState<ResolvedNotificationRoute | null>(null);
+  const handledResponseIdRef = useRef<string | null>(null);
+
   const handleSplashFinish = useCallback(() => {
     setHasFinishedSplash(true);
   }, []);
 
   const isBootstrapping = isLoading || !hasFinishedSplash;
 
+  // Modul 4: Route Protection Guard berbasis useSegments()
   useEffect(() => {
     // RULE 1: Jika masih memeriksa sesi di expo-secure-store atau splash belum selesai, tahan redirect
     if (isBootstrapping) return;
@@ -38,6 +53,82 @@ function RootNavigationGuard() {
       router.replace('/(tabs)' as any);
     }
   }, [user, isBootstrapping, segments, router]);
+
+  // Modul 6: Listener Notifikasi (Foreground, Background/Active Tap, & Cold-Start)
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let isMounted = true;
+
+    const queueNavigationFromResponse = (
+      response: Notifications.NotificationResponse | null
+    ) => {
+      if (!response) return;
+      const responseId = response.notification.request.identifier;
+      if (handledResponseIdRef.current === responseId) return;
+
+      const rawData = response.notification.request.content.data;
+      const targetRoute = resolveNotificationRoute(rawData);
+      if (targetRoute) {
+        handledResponseIdRef.current = responseId;
+        if (isMounted) {
+          setPendingNotificationRoute(targetRoute);
+        }
+      }
+    };
+
+    // 1. Foreground listener: notifikasi diterima saat aplikasi terbuka
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      console.log(
+        '[WashUp Notification Foreground]',
+        notification.request.content.title,
+        notification.request.content.data
+      );
+    });
+
+    // 2. Tap listener: notifikasi diketuk dari background / foreground
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      queueNavigationFromResponse(response);
+    });
+
+    // 3. Cold-start: cek apakah aplikasi baru dibuka melalui ketukan notifikasi
+    try {
+      const lastResponse = Notifications.getLastNotificationResponse();
+      queueNavigationFromResponse(lastResponse);
+    } catch (err) {
+      console.log('getLastNotificationResponse notice:', err);
+    }
+
+    return () => {
+      isMounted = false;
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, []);
+
+  // Eksekusi deep-link notifikasi hanya setelah AnimatedSplash selesai, user login, & berada di (tabs)
+  useEffect(() => {
+    if (!pendingNotificationRoute || isBootstrapping || !user) return;
+    if (segments[0] !== '(tabs)') return;
+
+    const target = pendingNotificationRoute;
+    setPendingNotificationRoute(null);
+
+    if (target.params) {
+      router.push({
+        pathname: target.pathname as any,
+        params: target.params,
+      });
+    } else {
+      router.push(target.pathname as any);
+    }
+
+    // Bersihkan last notification response agar Dev Client reload tidak memicu navigasi ulang
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch {
+      // Abaikan jika tidak didukung
+    }
+  }, [pendingNotificationRoute, isBootstrapping, user, segments, router]);
 
   // Animasi splash pembuka saat pertama kali diluncurkan (selaras dengan isLoading, bebas flicker)
   if (!hasFinishedSplash) {

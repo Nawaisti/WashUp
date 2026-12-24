@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "649530109923",
+    "project_id": "washup-d314e",
+    "storage_bucket": "washup-d314e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:649530109923:android:881cca92fad982cd03bad6",
+        "android_client_info": {
+          "package_name": "com.nawaissteam.washup"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCaoXYGcJZB80gveilEhAtgE9zQsg7el14"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

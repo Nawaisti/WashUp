@@ -6,7 +6,7 @@
 // Progress Pelacakan: Pesanan → Dicuci → Disetrika → Selesai
 // ============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import {
   Alert,
   Image,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -35,6 +36,10 @@ import {
   triggerSuccessHaptic,
   triggerWarningHaptic,
 } from '../../src/utils/deviceAccess';
+import {
+  scheduleLaundryReminderAsync,
+  cancelScheduledNotificationAsync,
+} from '../../src/lib/notificationService';
 
 // 4 Tahap Pelacakan Pesanan Laundry (Modul 1: Array of Objects)
 const TRACKING_STEPS = [
@@ -125,6 +130,74 @@ export default function StatusScreen() {
 
   // Current progress step dari pesanan (1 s/d 4)
   const currentStep = selectedOrder?.progressStep ?? 2;
+
+  // Modul 6: State pengingat notifikasi lokal 5 detik untuk pesanan terpilih
+  const [scheduledReminderId, setScheduledReminderId] = useState<string | null>(null);
+  const [scheduledReminderOrderId, setScheduledReminderOrderId] = useState<string | null>(null);
+  const [isSchedulingReminder, setIsSchedulingReminder] = useState<boolean>(false);
+  const reminderAutoClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reminderAutoClearRef.current) {
+        clearTimeout(reminderAutoClearRef.current);
+      }
+    };
+  }, []);
+
+  const isReminderActiveForSelected =
+    Boolean(scheduledReminderId && selectedOrder && scheduledReminderOrderId === selectedOrder.id);
+
+  // Modul 6: Jadwalkan / batalkan pengingat 5 detik dengan payload { screen: 'status', orderId }
+  const handleToggleOrderReminder = async (order: Order) => {
+    if (isSchedulingReminder) return;
+
+    if (scheduledReminderId && scheduledReminderOrderId === order.id) {
+      await cancelScheduledNotificationAsync(scheduledReminderId);
+      if (reminderAutoClearRef.current) {
+        clearTimeout(reminderAutoClearRef.current);
+        reminderAutoClearRef.current = null;
+      }
+      setScheduledReminderId(null);
+      setScheduledReminderOrderId(null);
+      await triggerWarningHaptic();
+      setStatusNotice(`Pengingat notifikasi untuk ${order.id} dibatalkan.`);
+      return;
+    }
+
+    setIsSchedulingReminder(true);
+    try {
+      if (scheduledReminderId) {
+        await cancelScheduledNotificationAsync(scheduledReminderId);
+      }
+      const res = await scheduleLaundryReminderAsync({
+        orderId: order.id,
+        service: order.service,
+        delaySeconds: 5,
+      });
+
+      if (res.notificationId) {
+        await triggerSuccessHaptic();
+        setScheduledReminderId(res.notificationId);
+        setScheduledReminderOrderId(order.id);
+        setStatusNotice(
+          `Pengingat ${order.id} dijadwalkan! Notifikasi muncul dalam 5 detik.`
+        );
+        if (reminderAutoClearRef.current) {
+          clearTimeout(reminderAutoClearRef.current);
+        }
+        reminderAutoClearRef.current = setTimeout(() => {
+          setScheduledReminderId(null);
+          setScheduledReminderOrderId(null);
+        }, 5500);
+      } else {
+        await triggerWarningHaptic();
+        setStatusNotice(res.error ?? 'Gagal menjadwalkan pengingat notifikasi.');
+      }
+    } finally {
+      setIsSchedulingReminder(false);
+    }
+  };
 
   // Modul 5 (expo-clipboard & expo-haptics): Salin ID pesanan atau alamat/GPS
   const handleCopyValue = async (value: string, label: string) => {
@@ -524,6 +597,56 @@ export default function StatusScreen() {
                   <Text style={styles.crudBtnDangerText}>Hapus</Text>
                 </Pressable>
               </View>
+
+              {/* Modul 6: Tombol pintas pengingat lokal 5 detik untuk pesanan terpilih */}
+              <Pressable
+                onPress={() => handleToggleOrderReminder(selectedOrder)}
+                disabled={isSchedulingReminder}
+                style={({ pressed }) => [
+                  styles.orderReminderBtn,
+                  {
+                    backgroundColor: isReminderActiveForSelected
+                      ? COLORS.statusWarningBg
+                      : COLORS.primarySoft,
+                    borderColor: isReminderActiveForSelected
+                      ? COLORS.statusWarningBorder
+                      : COLORS.primaryLight,
+                    opacity: isSchedulingReminder ? 0.65 : pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                {isSchedulingReminder ? (
+                  <ActivityIndicator size="small" color={COLORS.primary} />
+                ) : (
+                  <IconSymbol
+                    name={
+                      isReminderActiveForSelected
+                        ? 'notifications-off-outline'
+                        : 'notifications-outline'
+                    }
+                    size={16}
+                    color={
+                      isReminderActiveForSelected
+                        ? COLORS.statusWarning
+                        : COLORS.primaryDark
+                    }
+                  />
+                )}
+                <Text
+                  style={[
+                    styles.orderReminderBtnText,
+                    {
+                      color: isReminderActiveForSelected
+                        ? '#B45309'
+                        : COLORS.primaryDark,
+                    },
+                  ]}
+                >
+                  {isReminderActiveForSelected
+                    ? `Batalkan Pengingat ${selectedOrder.id} (5 Detik)`
+                    : `Ingatkan 5 Detik (${selectedOrder.id})`}
+                </Text>
+              </Pressable>
             </View>
 
             {/* ================================================================ */}
@@ -1029,6 +1152,22 @@ const styles = StyleSheet.create({
   crudBtnDangerText: {
     color: COLORS.statusDanger,
     fontSize: 13,
+    fontWeight: '700',
+  },
+  orderReminderBtn: {
+    marginTop: 10,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.md,
+    gap: 7,
+  },
+  orderReminderBtnText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   trackingSection: {

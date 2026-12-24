@@ -5,7 +5,7 @@
 // (Modul 4: Identitas Sesi Supabase Aktif, Brankas Token expo-secure-store, & Sign Out)
 // ============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -34,11 +34,17 @@ import {
   WASHUP_TOKEN_KEY,
 } from '../../src/lib/supabase';
 import {
+  copyTextToClipboard,
   openDeviceSettings,
   triggerLightHaptic,
   triggerSuccessHaptic,
   triggerWarningHaptic,
 } from '../../src/utils/deviceAccess';
+import {
+  registerForPushNotificationsAsync,
+  scheduleLaundryReminderAsync,
+  cancelScheduledNotificationAsync,
+} from '../../src/lib/notificationService';
 
 const DEFAULT_AVATAR_URI =
   'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
@@ -69,6 +75,23 @@ export default function ProfileScreen() {
   const [vaultActionCount, setVaultActionCount] = useState<number>(0);
   const [vaultHasToken, setVaultHasToken] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+
+  // Accordion buka/tutup agar halaman Profil tetap ringkas & rapi
+  const [isSecurityExpanded, setIsSecurityExpanded] = useState<boolean>(false);
+  const [isNotifExpanded, setIsNotifExpanded] = useState<boolean>(false);
+
+  // Modul 6: State Push Notification Token & Pengingat Lokal 5 Detik
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [pushStatusText, setPushStatusText] = useState<string>(
+    'Memeriksa izin & ExponentPushToken...'
+  );
+  const [pushPermissionGranted, setPushPermissionGranted] = useState<boolean>(false);
+  const [isLoadingPushToken, setIsLoadingPushToken] = useState<boolean>(false);
+  const [tokenCopied, setTokenCopied] = useState<boolean>(false);
+  const [scheduledReminderId, setScheduledReminderId] = useState<string | null>(null);
+  const [isSchedulingReminder, setIsSchedulingReminder] = useState<boolean>(false);
+  const reminderAutoClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const formatNowTime = () => {
     const now = new Date();
@@ -112,6 +135,104 @@ export default function ProfileScreen() {
   useEffect(() => {
     inspectSecureVault(false);
   }, [session]);
+
+  // Modul 6: Registrasi & muat ExponentPushToken saat layar Profil dibuka
+  const loadPushToken = async (showNotice: boolean = false) => {
+    if (isLoadingPushToken) return;
+    setIsLoadingPushToken(true);
+    try {
+      const result = await registerForPushNotificationsAsync();
+      setExpoPushToken(result.token);
+      setPushPermissionGranted(result.permissionGranted);
+      setPushStatusText(result.statusMessage);
+      if (showNotice) {
+        if (result.token) {
+          await triggerSuccessHaptic();
+          setActiveMenuNotice('ExponentPushToken berhasil dimuat!');
+        } else {
+          await triggerWarningHaptic();
+          setActiveMenuNotice(result.statusMessage);
+        }
+      }
+    } finally {
+      setIsLoadingPushToken(false);
+    }
+  };
+
+  useEffect(() => {
+    loadPushToken(false);
+    return () => {
+      if (reminderAutoClearRef.current) {
+        clearTimeout(reminderAutoClearRef.current);
+      }
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyPushToken = async () => {
+    if (!expoPushToken) return;
+    const copied = await copyTextToClipboard(expoPushToken);
+    if (copied) {
+      await triggerSuccessHaptic();
+      setTokenCopied(true);
+      setActiveMenuNotice('ExponentPushToken disalin! Tempel di expo.dev/notifications untuk tes.');
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        setTokenCopied(false);
+      }, 2200);
+    }
+  };
+
+  const handleScheduleTestReminder = async () => {
+    if (isSchedulingReminder) return;
+    await triggerLightHaptic();
+    setIsSchedulingReminder(true);
+    try {
+      const result = await scheduleLaundryReminderAsync({
+        orderId: '#WU0067',
+        service: 'Cuci + Setrika',
+        delaySeconds: 5,
+      });
+
+      if (result.notificationId) {
+        await triggerSuccessHaptic();
+        setScheduledReminderId(result.notificationId);
+        setPushPermissionGranted(true);
+        setActiveMenuNotice(
+          'Pengingat cucian dijadwalkan! Notifikasi akan muncul dalam 5 detik.'
+        );
+        if (reminderAutoClearRef.current) {
+          clearTimeout(reminderAutoClearRef.current);
+        }
+        reminderAutoClearRef.current = setTimeout(() => {
+          setScheduledReminderId(null);
+        }, 5500);
+      } else {
+        await triggerWarningHaptic();
+        setActiveMenuNotice(result.error ?? 'Gagal menjadwalkan pengingat notifikasi.');
+      }
+    } finally {
+      setIsSchedulingReminder(false);
+    }
+  };
+
+  const handleCancelTestReminder = async () => {
+    if (!scheduledReminderId) return;
+    const cancelled = await cancelScheduledNotificationAsync(scheduledReminderId);
+    if (reminderAutoClearRef.current) {
+      clearTimeout(reminderAutoClearRef.current);
+      reminderAutoClearRef.current = null;
+    }
+    setScheduledReminderId(null);
+    if (cancelled) {
+      await triggerWarningHaptic();
+      setActiveMenuNotice('Pengingat notifikasi 5 detik berhasil dibatalkan.');
+    }
+  };
 
   const handleSaveCurrentSessionToVault = async () => {
     const tokenToStore =
@@ -248,6 +369,11 @@ export default function ProfileScreen() {
       router.push('/(tabs)/history' as any);
       return;
     }
+    if (item.title === 'Notifikasi') {
+      setIsNotifExpanded(true);
+      setActiveMenuNotice('Panel Notifikasi & Push Token dibuka di atas.');
+      return;
+    }
     setActiveMenuNotice(`Membuka pengaturan: ${item.title}`);
   };
 
@@ -376,127 +502,331 @@ export default function ProfileScreen() {
 
         {/* ================================================================ */}
         {/* MODUL 4: BRANKAS SESI TERENKRIPSI (expo-secure-store) & SIGN OUT */}
+        {/* Accordion Card (buka/tutup saat header di-tap)                   */}
         {/* ================================================================ */}
         <View style={[styles.vaultCard, SHADOWS.card]}>
-          <View style={styles.vaultHeaderRow}>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              setIsSecurityExpanded((prev) => !prev);
+            }}
+            style={({ pressed }) => [
+              styles.vaultHeaderRow,
+              { opacity: pressed ? 0.8 : 1 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Buka atau tutup panel Keamanan Sesi dan Brankas Token"
+          >
             <View style={styles.vaultIconCircle}>
               <IconSymbol name="shield-checkmark-outline" size={18} color={COLORS.primary} />
             </View>
             <View style={styles.vaultTitleBox}>
-              <Text style={styles.vaultTitle} numberOfLines={1}>
-                Keamanan Sesi & Brankas Token
-              </Text>
-              <Text style={styles.vaultSubtitle} numberOfLines={1}>
+              <Text style={styles.vaultTitle}>Keamanan Sesi & Brankas Token</Text>
+              <Text style={styles.vaultSubtitle}>
                 Enkripsi perangkat keras • expo-secure-store
               </Text>
             </View>
-            <View
-              style={[
-                styles.vaultStateBadge,
-                {
-                  backgroundColor: vaultHasToken
-                    ? COLORS.statusSuccess
-                    : COLORS.textMuted,
-                },
-              ]}
-            >
-              <Text style={styles.vaultStateBadgeText}>
-                {vaultHasToken ? 'TERSIMPAN' : 'KOSONG'}
+            <View style={styles.accordionRightGroup}>
+              <View
+                style={[
+                  styles.vaultStateBadge,
+                  {
+                    backgroundColor: vaultHasToken
+                      ? COLORS.statusSuccess
+                      : COLORS.textMuted,
+                  },
+                ]}
+              >
+                <Text style={styles.vaultStateBadgeText}>
+                  {vaultHasToken ? 'TERSIMPAN' : 'KOSONG'}
+                </Text>
+              </View>
+              <View style={styles.chevronCircle}>
+                <IconSymbol
+                  name={isSecurityExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                  color={COLORS.primaryDark}
+                />
+              </View>
+            </View>
+          </Pressable>
+
+          {isSecurityExpanded && (
+            <View style={styles.accordionBody}>
+              <View
+                style={[
+                  styles.vaultStatusBox,
+                  {
+                    backgroundColor: vaultHasToken
+                      ? COLORS.primarySoft
+                      : COLORS.surfaceSubtle,
+                  },
+                ]}
+              >
+                <Text style={styles.vaultStatusLabel}>{vaultStatusText}</Text>
+                <Text
+                  style={styles.vaultTokenCode}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  Token: {vaultTokenPreview ?? '— (tidak ada token) —'}
+                </Text>
+                {vaultLastActionTime && (
+                  <Text style={styles.vaultTimestampText}>
+                    Diperiksa #{vaultActionCount} • {vaultLastActionTime}
+                  </Text>
+                )}
+              </View>
+
+              <View style={styles.vaultActionsRow}>
+                <Pressable
+                  onPress={handleSaveCurrentSessionToVault}
+                  style={({ pressed }) => [
+                    styles.vaultSmallBtn,
+                    { backgroundColor: COLORS.primaryLight, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <IconSymbol name="lock-closed-outline" size={14} color={COLORS.primaryDark} />
+                  <Text style={styles.vaultSmallBtnText} numberOfLines={1}>
+                    Simpan
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleLoadVaultToken}
+                  style={({ pressed }) => [
+                    styles.vaultSmallBtn,
+                    { backgroundColor: COLORS.surfaceSubtle, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <IconSymbol name="key-outline" size={14} color={COLORS.textPrimary} />
+                  <Text
+                    style={[styles.vaultSmallBtnText, { color: COLORS.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    Muat
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleWipeVaultToken}
+                  style={({ pressed }) => [
+                    styles.vaultSmallBtn,
+                    { backgroundColor: COLORS.statusDangerBg, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <IconSymbol name="trash-outline" size={14} color={COLORS.statusDanger} />
+                  <Text
+                    style={[styles.vaultSmallBtnText, { color: COLORS.statusDanger }]}
+                    numberOfLines={1}
+                  >
+                    Hapus
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={handleSignOutPress}
+                disabled={signingOut}
+                style={({ pressed }) => [
+                  styles.signOutButton,
+                  { opacity: signingOut ? 0.7 : pressed ? 0.88 : 1 },
+                ]}
+              >
+                {signingOut ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <IconSymbol name="log-out-outline" size={18} color="#FFFFFF" />
+                    <Text style={styles.signOutButtonText}>
+                      Keluar & Kunci Aplikasi (Sign Out)
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          )}
+        </View>
+
+        {/* ================================================================ */}
+        {/* MODUL 6: NOTIFIKASI LOKAL 5 DETIK & EXPONENT PUSH TOKEN          */}
+        {/* Accordion Card (buka/tutup saat header di-tap)                   */}
+        {/* ================================================================ */}
+        <View style={[styles.vaultCard, SHADOWS.card]}>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              setIsNotifExpanded((prev) => !prev);
+            }}
+            style={({ pressed }) => [
+              styles.vaultHeaderRow,
+              { opacity: pressed ? 0.8 : 1 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Buka atau tutup panel Notifikasi dan Push Token"
+          >
+            <View style={styles.vaultIconCircle}>
+              <IconSymbol name="notifications-outline" size={18} color={COLORS.primary} />
+            </View>
+            <View style={styles.vaultTitleBox}>
+              <Text style={styles.vaultTitle}>Notifikasi & Push Token</Text>
+              <Text style={styles.vaultSubtitle}>
+                Modul 6 • Expo Notifications & Pengingat Lokal
               </Text>
             </View>
-          </View>
-
-          <View
-            style={[
-              styles.vaultStatusBox,
-              {
-                backgroundColor: vaultHasToken
-                  ? COLORS.primarySoft
-                  : COLORS.surfaceSubtle,
-              },
-            ]}
-          >
-            <Text style={styles.vaultStatusLabel}>{vaultStatusText}</Text>
-            <Text
-              style={styles.vaultTokenCode}
-              numberOfLines={1}
-              ellipsizeMode="middle"
-            >
-              Token: {vaultTokenPreview ?? '— (tidak ada token) —'}
-            </Text>
-            {vaultLastActionTime && (
-              <Text style={styles.vaultTimestampText}>
-                Diperiksa #{vaultActionCount} • {vaultLastActionTime}
-              </Text>
-            )}
-          </View>
-
-          <View style={styles.vaultActionsRow}>
-            <Pressable
-              onPress={handleSaveCurrentSessionToVault}
-              style={({ pressed }) => [
-                styles.vaultSmallBtn,
-                { backgroundColor: COLORS.primaryLight, opacity: pressed ? 0.8 : 1 },
-              ]}
-            >
-              <IconSymbol name="lock-closed-outline" size={14} color={COLORS.primaryDark} />
-              <Text style={styles.vaultSmallBtnText} numberOfLines={1}>
-                Simpan
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handleLoadVaultToken}
-              style={({ pressed }) => [
-                styles.vaultSmallBtn,
-                { backgroundColor: COLORS.surfaceSubtle, opacity: pressed ? 0.8 : 1 },
-              ]}
-            >
-              <IconSymbol name="key-outline" size={14} color={COLORS.textPrimary} />
-              <Text
-                style={[styles.vaultSmallBtnText, { color: COLORS.textPrimary }]}
-                numberOfLines={1}
+            <View style={styles.accordionRightGroup}>
+              <View
+                style={[
+                  styles.vaultStateBadge,
+                  {
+                    backgroundColor: pushPermissionGranted
+                      ? COLORS.statusSuccess
+                      : COLORS.textMuted,
+                  },
+                ]}
               >
-                Muat
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handleWipeVaultToken}
-              style={({ pressed }) => [
-                styles.vaultSmallBtn,
-                { backgroundColor: COLORS.statusDangerBg, opacity: pressed ? 0.8 : 1 },
-              ]}
-            >
-              <IconSymbol name="trash-outline" size={14} color={COLORS.statusDanger} />
-              <Text
-                style={[styles.vaultSmallBtnText, { color: COLORS.statusDanger }]}
-                numberOfLines={1}
-              >
-                Hapus
-              </Text>
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={handleSignOutPress}
-            disabled={signingOut}
-            style={({ pressed }) => [
-              styles.signOutButton,
-              { opacity: signingOut ? 0.7 : pressed ? 0.88 : 1 },
-            ]}
-          >
-            {signingOut ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <IconSymbol name="log-out-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.signOutButtonText}>
-                  Keluar & Kunci Aplikasi (Sign Out)
+                <Text style={styles.vaultStateBadgeText}>
+                  {pushPermissionGranted ? 'AKTIF' : 'IZIN'}
                 </Text>
-              </>
-            )}
+              </View>
+              <View style={styles.chevronCircle}>
+                <IconSymbol
+                  name={isNotifExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                  color={COLORS.primaryDark}
+                />
+              </View>
+            </View>
           </Pressable>
+
+          {isNotifExpanded && (
+            <View style={styles.accordionBody}>
+              <View
+                style={[
+                  styles.vaultStatusBox,
+                  {
+                    backgroundColor: expoPushToken
+                      ? COLORS.primarySoft
+                      : COLORS.surfaceSubtle,
+                  },
+                ]}
+              >
+                <Text style={styles.vaultStatusLabel}>{pushStatusText}</Text>
+                <Text
+                  style={styles.vaultTokenCode}
+                  selectable
+                  numberOfLines={2}
+                  ellipsizeMode="middle"
+                >
+                  {expoPushToken ?? '— ExponentPushToken belum tersedia —'}
+                </Text>
+              </View>
+
+              <View style={styles.vaultActionsRow}>
+                <Pressable
+                  onPress={() => loadPushToken(true)}
+                  disabled={isLoadingPushToken}
+                  style={({ pressed }) => [
+                    styles.vaultSmallBtn,
+                    {
+                      backgroundColor: COLORS.surfaceSubtle,
+                      opacity: isLoadingPushToken ? 0.65 : pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  {isLoadingPushToken ? (
+                    <ActivityIndicator size="small" color={COLORS.primary} />
+                  ) : (
+                    <IconSymbol name="refresh-outline" size={14} color={COLORS.textPrimary} />
+                  )}
+                  <Text
+                    style={[styles.vaultSmallBtnText, { color: COLORS.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    {isLoadingPushToken ? 'Memuat...' : 'Muat Token'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleCopyPushToken}
+                  disabled={!expoPushToken}
+                  style={({ pressed }) => [
+                    styles.vaultSmallBtn,
+                    {
+                      backgroundColor: tokenCopied
+                        ? COLORS.statusSuccessBg
+                        : expoPushToken
+                        ? COLORS.primaryLight
+                        : COLORS.surfaceSubtle,
+                      opacity: !expoPushToken ? 0.55 : pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <IconSymbol
+                    name={tokenCopied ? 'checkmark-circle' : 'copy-outline'}
+                    size={14}
+                    color={
+                      tokenCopied
+                        ? COLORS.statusSuccess
+                        : expoPushToken
+                        ? COLORS.primaryDark
+                        : COLORS.textMuted
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.vaultSmallBtnText,
+                      {
+                        color: tokenCopied
+                          ? COLORS.statusSuccess
+                          : expoPushToken
+                          ? COLORS.primaryDark
+                          : COLORS.textMuted,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tokenCopied ? 'Tersalin!' : 'Salin Token'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={handleScheduleTestReminder}
+                disabled={isSchedulingReminder}
+                style={({ pressed }) => [
+                  styles.reminderPrimaryBtn,
+                  { opacity: isSchedulingReminder ? 0.7 : pressed ? 0.88 : 1 },
+                ]}
+              >
+                {isSchedulingReminder ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <IconSymbol name="alarm-outline" size={18} color="#FFFFFF" />
+                    <Text style={styles.reminderPrimaryBtnText}>
+                      Tes Pengingat Cucian (5 Detik)
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+
+              {scheduledReminderId && (
+                <Pressable
+                  onPress={handleCancelTestReminder}
+                  style={({ pressed }) => [
+                    styles.reminderCancelBtn,
+                    { opacity: pressed ? 0.82 : 1 },
+                  ]}
+                >
+                  <IconSymbol name="close-circle-outline" size={16} color={COLORS.statusDanger} />
+                  <Text style={styles.reminderCancelBtnText}>
+                    Batalkan Pengingat Terjadwal
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          )}
         </View>
 
         {/* ================================================================ */}
@@ -551,7 +881,7 @@ export default function ProfileScreen() {
         <View style={styles.footerContainer}>
           <Text style={styles.footerAppName}>WashUp Mobile</Text>
           <Text style={styles.footerVersion}>
-            Versi 1.0.0 • Modul 1–5: UI, Navigasi, Async API, Auth Cloud & Device Access
+            Versi 1.0.0 • Modul 1–6: UI, Navigasi, Async API, Auth Cloud, Device Access & Notifications
           </Text>
           <Text style={styles.footerCopyright}>
             Praktikum Pemrograman Mobile © 2026
@@ -761,15 +1091,14 @@ const styles = StyleSheet.create({
   vaultCard: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
-    padding: 18,
-    marginBottom: 16,
+    padding: 16,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   vaultHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
     gap: 10,
   },
   vaultIconCircle: {
@@ -779,25 +1108,49 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryLight,
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   vaultTitleBox: {
     flex: 1,
     minWidth: 0,
   },
   vaultTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
     color: COLORS.textPrimary,
+    lineHeight: 19,
   },
   vaultSubtitle: {
     fontSize: 11,
     color: COLORS.textMuted,
     marginTop: 2,
+    lineHeight: 15,
+  },
+  accordionRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  chevronCircle: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: COLORS.primarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  accordionBody: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
   },
   vaultStateBadge: {
     paddingVertical: 3,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     borderRadius: RADIUS.full,
+    flexShrink: 0,
   },
   vaultStateBadgeText: {
     fontSize: 9,
@@ -865,6 +1218,41 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  reminderPrimaryBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.md,
+    gap: 8,
+  },
+  reminderPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  reminderCancelBtn: {
+    marginTop: 8,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.statusDangerBg,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.md,
+    gap: 6,
+  },
+  reminderCancelBtnText: {
+    color: COLORS.statusDanger,
+    fontSize: 12,
+    fontWeight: '700',
   },
   menuSectionHeader: {
     marginBottom: 10,
