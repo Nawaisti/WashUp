@@ -74,6 +74,9 @@ export interface CloudLaundryOrderRow {
   address: string | null;
   payment_method: string | null;
   created_at: string;
+  pickup_latitude?: number | null;
+  pickup_longitude?: number | null;
+  photo_uri?: string | null;
 }
 
 /**

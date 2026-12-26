@@ -40,6 +40,7 @@ import {
   scheduleLaundryReminderAsync,
   cancelScheduledNotificationAsync,
 } from '../../src/lib/notificationService';
+import { WASHUP_OUTLET_LOCATION } from '../../src/services/locationService';
 
 // 4 Tahap Pelacakan Pesanan Laundry (Modul 1: Array of Objects)
 const TRACKING_STEPS = [
@@ -74,16 +75,21 @@ export default function StatusScreen() {
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
     orders[0]?.id ?? ORDERS_DATA[0].id
   );
+  const lastAppliedParamKeyRef = useRef<string | null>(null);
 
   // Sinkronisasi pesanan dari parameter navigasi router (Modul 2: useLocalSearchParams & useEffect)
+  // Menggunakan ref kunci param agar mengganti toggle dataSourceMode tidak me-reset pilihan user
   useEffect(() => {
-    if (orderId) {
-      setSelectedOrderId(orderId);
-      if (newlyCreated === '1' && synced === '0' && dataSourceMode === 'cloud') {
-        setDataSourceMode('all');
-      }
+    if (!orderId) return;
+    const paramKey = `${orderId}|${newlyCreated ?? ''}|${synced ?? ''}`;
+    if (lastAppliedParamKeyRef.current === paramKey) return;
+    lastAppliedParamKeyRef.current = paramKey;
+
+    setSelectedOrderId(orderId);
+    if (newlyCreated === '1' && synced === '0') {
+      setDataSourceMode('all');
     }
-  }, [orderId, newlyCreated, synced, dataSourceMode, setDataSourceMode]);
+  }, [orderId, newlyCreated, synced, setDataSourceMode]);
 
   // Temukan objek pesanan aktif dari daftar terbaru
   const selectedOrder: Order | null =
@@ -759,8 +765,8 @@ export default function StatusScreen() {
             <IconSymbol name="storefront-outline" size={22} color={COLORS.primary} />
           </View>
           <View style={styles.outletInfo}>
-            <Text style={styles.outletName}>WashUp Outlet Sukolilo Central</Text>
-            <Text style={styles.outletAddress}>Jl. Gebang Wetan No. 45, Sukolilo</Text>
+            <Text style={styles.outletName}>{WASHUP_OUTLET_LOCATION.name}</Text>
+            <Text style={styles.outletAddress}>{WASHUP_OUTLET_LOCATION.area}</Text>
             <Text style={styles.outletEstimate}>
               Estimasi Pengambilan: <Text style={styles.boldText}>Hari ini, 18:00 WIB</Text>
             </Text>

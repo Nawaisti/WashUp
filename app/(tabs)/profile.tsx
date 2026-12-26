@@ -9,7 +9,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   ScrollView,
   Pressable,
   Image,
@@ -20,7 +19,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { COLORS, SHADOWS, RADIUS } from '../../src/constants/theme';
+import { COLORS, SHADOWS } from '../../src/constants/theme';
+import { profileStyles as styles } from '../../src/styles/profile.styles';
 import { PROFILE_MENU_DATA, CURRENT_USER } from '../../src/constants/dummyData';
 import { ProfileMenuItem } from '../../src/components/ProfileMenuItem';
 import { IconSymbol } from '../../src/components/IconSymbol';
@@ -624,26 +624,6 @@ export default function ProfileScreen() {
                   </Text>
                 </Pressable>
               </View>
-
-              <Pressable
-                onPress={handleSignOutPress}
-                disabled={signingOut}
-                style={({ pressed }) => [
-                  styles.signOutButton,
-                  { opacity: signingOut ? 0.7 : pressed ? 0.88 : 1 },
-                ]}
-              >
-                {signingOut ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <IconSymbol name="log-out-outline" size={18} color="#FFFFFF" />
-                    <Text style={styles.signOutButtonText}>
-                      Keluar & Kunci Aplikasi (Sign Out)
-                    </Text>
-                  </>
-                )}
-              </Pressable>
             </View>
           )}
         </View>
@@ -848,6 +828,30 @@ export default function ProfileScreen() {
           ))}
         </View>
 
+        {/* Tombol Keluar (Sign Out) selalu terlihat langsung tanpa perlu membuka accordion */}
+        <View style={styles.signOutSection}>
+          <Pressable
+            onPress={handleSignOutPress}
+            disabled={signingOut}
+            style={({ pressed }) => [
+              styles.signOutButton,
+              SHADOWS.card,
+              { opacity: signingOut ? 0.7 : pressed ? 0.88 : 1 },
+            ]}
+          >
+            {signingOut ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <IconSymbol name="log-out-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.signOutButtonText}>
+                  Keluar & Kunci Aplikasi (Sign Out)
+                </Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+
         {/* ================================================================ */}
         {/* ELEMEN ILUSTRASI LAUNDRY DI BAGIAN BAWAH                         */}
         {/* (Sesuai spesifikasi Section 12)                                  */}
@@ -892,449 +896,3 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  container: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  screenHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 16,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    letterSpacing: -0.4,
-  },
-  settingsButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  profileCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    padding: 18,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  avatarSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  avatarWrapper: {
-    position: 'relative',
-    marginRight: 14,
-  },
-  avatarImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 2.5,
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  editAvatarBadge: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: COLORS.primary,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  userInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 4,
-  },
-  userName: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    flexShrink: 1,
-  },
-  memberBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF3C7',
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-    borderRadius: RADIUS.full,
-    gap: 4,
-  },
-  memberBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#D97706',
-  },
-  userEmail: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginBottom: 2,
-  },
-  userPhone: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    flexShrink: 1,
-  },
-  userSubMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  resetPhotoChip: {
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryLight,
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-    borderRadius: RADIUS.full,
-  },
-  resetPhotoChipText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.borderLight,
-    marginVertical: 14,
-  },
-  walletRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  walletBox: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  walletTextCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  walletIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: COLORS.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  walletLabel: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  walletValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  walletDivider: {
-    width: 1,
-    height: 30,
-    backgroundColor: COLORS.borderLight,
-    marginHorizontal: 10,
-  },
-  noticeToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryLight,
-    borderRadius: RADIUS.md,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    marginBottom: 16,
-  },
-  noticeToastText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.primaryDark,
-    flex: 1,
-    marginHorizontal: 8,
-    lineHeight: 17,
-  },
-  vaultCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  vaultHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  vaultIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexShrink: 0,
-  },
-  vaultTitleBox: {
-    flex: 1,
-    minWidth: 0,
-  },
-  vaultTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    lineHeight: 19,
-  },
-  vaultSubtitle: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  accordionRightGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 0,
-  },
-  chevronCircle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: COLORS.primarySoft,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  accordionBody: {
-    marginTop: 14,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-  },
-  vaultStateBadge: {
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: RADIUS.full,
-    flexShrink: 0,
-  },
-  vaultStateBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  vaultStatusBox: {
-    borderRadius: RADIUS.md,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 14,
-  },
-  vaultStatusLabel: {
-    fontSize: 12,
-    color: COLORS.textPrimary,
-    fontWeight: '700',
-    marginBottom: 4,
-    lineHeight: 17,
-  },
-  vaultTokenCode: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.primaryDark,
-  },
-  vaultTimestampText: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: COLORS.textMuted,
-    marginTop: 6,
-  },
-  vaultActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 12,
-  },
-  vaultSmallBtn: {
-    flex: 1,
-    minHeight: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: RADIUS.md,
-    gap: 5,
-  },
-  vaultSmallBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  signOutButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.statusDanger,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.md,
-    gap: 8,
-  },
-  signOutButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  reminderPrimaryBtn: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.md,
-    gap: 8,
-  },
-  reminderPrimaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  reminderCancelBtn: {
-    marginTop: 8,
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.statusDangerBg,
-    borderWidth: 1,
-    borderColor: COLORS.statusDangerBorder,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.md,
-    gap: 6,
-  },
-  reminderCancelBtnText: {
-    color: COLORS.statusDanger,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  menuSectionHeader: {
-    marginBottom: 10,
-  },
-  menuSectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textMuted,
-    textTransform: 'uppercase',
-  },
-  menuList: {
-    marginBottom: 20,
-  },
-  laundryIllustrationCard: {
-    backgroundColor: COLORS.primarySoft,
-    borderRadius: RADIUS.lg,
-    padding: 18,
-    borderWidth: 1.5,
-    borderColor: COLORS.primaryLight,
-    position: 'relative',
-    overflow: 'hidden',
-    marginBottom: 24,
-  },
-  bubbleIllustrationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  washerIconIllustration: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 14,
-    borderWidth: 1,
-    borderColor: COLORS.primaryLight,
-  },
-  illustrationTextContainer: {
-    flex: 1,
-  },
-  illustrationTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-    marginBottom: 4,
-  },
-  illustrationDesc: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    lineHeight: 17,
-  },
-  bubbleOrnaments: {
-    flexDirection: 'row',
-    position: 'absolute',
-    right: 14,
-    bottom: 8,
-    gap: 8,
-    opacity: 0.35,
-  },
-  bubble: {
-    backgroundColor: COLORS.primary,
-  },
-  footerContainer: {
-    alignItems: 'center',
-    marginTop: 6,
-    marginBottom: 20,
-  },
-  footerAppName: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  footerVersion: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  footerCopyright: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
-});

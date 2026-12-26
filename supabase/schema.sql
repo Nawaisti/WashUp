@@ -20,8 +20,16 @@ create table if not exists public.laundry_orders (
   progress_step integer not null default 1 check (progress_step between 1 and 4),
   address text,
   payment_method text default 'WashPay',
+  pickup_latitude double precision,
+  pickup_longitude double precision,
+  photo_uri text,
   created_at timestamptz not null default now()
 );
+
+-- Migrasi aman untuk tabel lama yang belum memiliki kolom Modul 5 (GPS & Foto)
+alter table public.laundry_orders add column if not exists pickup_latitude double precision;
+alter table public.laundry_orders add column if not exists pickup_longitude double precision;
+alter table public.laundry_orders add column if not exists photo_uri text;
 
 -- 2. Indeks untuk mempercepat query pesanan per user (diurutkan terbaru)
 create index if not exists idx_laundry_orders_user_created

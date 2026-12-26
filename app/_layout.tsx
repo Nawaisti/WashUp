@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Platform } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
@@ -27,6 +27,7 @@ function RootNavigationGuard() {
   const { user, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const rootNavigationState = useRootNavigationState();
   const [hasFinishedSplash, setHasFinishedSplash] = useState<boolean>(false);
   const [pendingNotificationRoute, setPendingNotificationRoute] =
     useState<ResolvedNotificationRoute | null>(null);
@@ -37,11 +38,12 @@ function RootNavigationGuard() {
   }, []);
 
   const isBootstrapping = isLoading || !hasFinishedSplash;
+  const isNavigationReady = Boolean(rootNavigationState?.key);
 
-  // Modul 4: Route Protection Guard berbasis useSegments()
+  // Modul 4: Route Protection Guard berbasis useSegments() & kesiapan Root Navigator
   useEffect(() => {
-    // RULE 1: Jika masih memeriksa sesi di expo-secure-store atau splash belum selesai, tahan redirect
-    if (isBootstrapping) return;
+    // RULE 1: Tahan redirect selama sesi dipulihkan, splash berjalan, atau Root Stack belum mount
+    if (isBootstrapping || !isNavigationReady) return;
 
     const inAuthGroup = segments[0] === '(auth)';
 
@@ -52,7 +54,14 @@ function RootNavigationGuard() {
       // RULE 3: Sudah terautentikasi tetapi masih berada di halaman login
       router.replace('/(tabs)' as any);
     }
-  }, [user, isBootstrapping, segments, router]);
+  }, [user, isBootstrapping, isNavigationReady, segments, router]);
+
+  // Bersihkan antrean deep-link notifikasi jika pengguna logout agar tidak terbawa ke akun lain
+  useEffect(() => {
+    if (!isBootstrapping && !user) {
+      setPendingNotificationRoute(null);
+    }
+  }, [isBootstrapping, user]);
 
   // Modul 6: Listener Notifikasi (Foreground, Background/Active Tap, & Cold-Start)
   useEffect(() => {
@@ -107,7 +116,7 @@ function RootNavigationGuard() {
 
   // Eksekusi deep-link notifikasi hanya setelah AnimatedSplash selesai, user login, & berada di (tabs)
   useEffect(() => {
-    if (!pendingNotificationRoute || isBootstrapping || !user) return;
+    if (!pendingNotificationRoute || isBootstrapping || !isNavigationReady || !user) return;
     if (segments[0] !== '(tabs)') return;
 
     const target = pendingNotificationRoute;
@@ -128,7 +137,7 @@ function RootNavigationGuard() {
     } catch {
       // Abaikan jika tidak didukung
     }
-  }, [pendingNotificationRoute, isBootstrapping, user, segments, router]);
+  }, [pendingNotificationRoute, isBootstrapping, isNavigationReady, user, segments, router]);
 
   // Animasi splash pembuka saat pertama kali diluncurkan (selaras dengan isLoading, bebas flicker)
   if (!hasFinishedSplash) {

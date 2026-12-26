@@ -20,7 +20,7 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { COLORS, SHADOWS, RADIUS } from '../../src/constants/theme';
 import { SERVICES_DATA } from '../../src/constants/dummyData';
 import { Service } from '../../src/types/laundry';
@@ -47,6 +47,7 @@ import { useOrders } from '../../src/context/OrdersContext';
 
 export default function CreateOrderScreen() {
   const router = useRouter();
+  const { serviceId } = useLocalSearchParams<{ serviceId?: string }>();
   const { userDisplayName } = useAuth();
   const { createOrder, isMutating } = useOrders();
 
@@ -70,6 +71,12 @@ export default function CreateOrderScreen() {
 
   const [isSuccessModalVisible, setIsSuccessModalVisible] = useState<boolean>(false);
   const [submittedOrderId, setSubmittedOrderId] = useState<string>('');
+  const [submittedSummary, setSubmittedSummary] = useState<{
+    serviceName: string;
+    amount: number;
+    unit: string;
+    price: number;
+  } | null>(null);
   const [syncedToCloud, setSyncedToCloud] = useState<boolean>(false);
   const [cloudNoticeError, setCloudNoticeError] = useState<string | null>(null);
   const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
@@ -82,6 +89,15 @@ export default function CreateOrderScreen() {
       }
     };
   }, []);
+
+  // Sinkronkan layanan terpilih jika user datang dari klik ServiceCard di Beranda
+  useEffect(() => {
+    if (!serviceId) return;
+    const matched = SERVICES_DATA.find((s) => s.id === serviceId);
+    if (matched) {
+      setSelectedService(matched);
+    }
+  }, [serviceId]);
 
   // Sinkronkan nama pelanggan default dengan user yang sedang login (Modul 4)
   useEffect(() => {
@@ -169,6 +185,12 @@ export default function CreateOrderScreen() {
     }
 
     setSubmittedOrderId(result.order.id);
+    setSubmittedSummary({
+      serviceName: selectedService.name,
+      amount: numericWeight,
+      unit: selectedService.unit,
+      price: estimatedPrice,
+    });
     setSyncedToCloud(result.syncedToCloud);
     setCloudNoticeError(result.error ?? null);
     setIsSuccessModalVisible(true);
@@ -194,12 +216,18 @@ export default function CreateOrderScreen() {
           synced: result.syncedToCloud ? '1' : '0',
         },
       });
-    }, 380);
+    }, 1800);
   };
 
   const handleResetForm = () => {
     triggerLightHaptic();
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+    setIsRedirecting(false);
     setIsSuccessModalVisible(false);
+    setSubmittedSummary(null);
     setWeight('3');
     setNotes('');
     setLaundryPhotoUri(null);
@@ -271,8 +299,10 @@ export default function CreateOrderScreen() {
                   ID Pesanan: <Text style={styles.boldOrderId}>{submittedOrderId}</Text>
                 </Text>
                 <Text style={styles.successDetailText}>
-                  Layanan {selectedService.name} ({numericWeight} {selectedService.unit}) •{' '}
-                  {formatRupiah(estimatedPrice)}
+                  Layanan {submittedSummary?.serviceName ?? selectedService.name} (
+                  {submittedSummary?.amount ?? numericWeight}{' '}
+                  {submittedSummary?.unit ?? selectedService.unit}) •{' '}
+                  {formatRupiah(submittedSummary?.price ?? estimatedPrice)}
                 </Text>
                 <Text style={styles.cloudSyncBadgeText}>
                   {syncedToCloud
@@ -286,6 +316,11 @@ export default function CreateOrderScreen() {
               <View style={styles.successActionRow}>
                 <Pressable
                   onPress={() => {
+                    if (redirectTimerRef.current) {
+                      clearTimeout(redirectTimerRef.current);
+                      redirectTimerRef.current = null;
+                    }
+                    setIsRedirecting(false);
                     setIsSuccessModalVisible(false);
                     // Modul 2: router.replace dengan parameter orderId menuju status
                     router.replace({

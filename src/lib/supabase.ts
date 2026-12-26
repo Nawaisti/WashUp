@@ -73,37 +73,96 @@ export async function getUserAvatarUri(userId: string): Promise<string | null> {
   }
 }
 
+const SECURE_STORE_CHUNK_SIZE = 1800;
+
 /**
  * Storage Adapter yang menghubungkan sesi JWT Supabase langsung ke expo-secure-store
+ * dengan mekanisme chunking (<= 1800 byte per chunk) agar aman dari batas 2048 byte
+ * Keychain/Keystore pada Android & iOS.
  * (Modul 4 Bab 2.2: Membangun Adapter Penyimpanan)
  */
 export const ExpoSecureStoreAdapter = {
-  getItem: (key: string): Promise<string | null> => {
+  getItem: async (key: string): Promise<string | null> => {
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.localStorage) {
         return Promise.resolve(window.localStorage.getItem(key));
       }
       return Promise.resolve(null);
     }
+
+    const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (chunkCountRaw) {
+      const chunkCount = parseInt(chunkCountRaw, 10);
+      if (Number.isFinite(chunkCount) && chunkCount > 0) {
+        const parts: string[] = [];
+        for (let i = 0; i < chunkCount; i++) {
+          const part = await SecureStore.getItemAsync(`${key}__chunk_${i}`);
+          if (part === null) return null;
+          parts.push(part);
+        }
+        return parts.join('');
+      }
+    }
+
     return SecureStore.getItemAsync(key);
   },
-  setItem: (key: string, value: string): Promise<void> => {
+  setItem: async (key: string, value: string): Promise<void> => {
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(key, value);
       }
       return Promise.resolve();
     }
-    return SecureStore.setItemAsync(key, value);
+
+    // Bersihkan sisa chunk lama sebelum menulis nilai baru
+    const prevCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (prevCountRaw) {
+      const prevCount = parseInt(prevCountRaw, 10);
+      if (Number.isFinite(prevCount) && prevCount > 0) {
+        for (let i = 0; i < prevCount; i++) {
+          await SecureStore.deleteItemAsync(`${key}__chunk_${i}`);
+        }
+      }
+      await SecureStore.deleteItemAsync(`${key}__chunks`);
+    }
+
+    if (value.length <= SECURE_STORE_CHUNK_SIZE) {
+      await SecureStore.setItemAsync(key, value);
+      return;
+    }
+
+    // Hapus key tunggal lama jika sebelumnya tidak di-chunk
+    await SecureStore.deleteItemAsync(key);
+
+    const chunkCount = Math.ceil(value.length / SECURE_STORE_CHUNK_SIZE);
+    for (let i = 0; i < chunkCount; i++) {
+      const slice = value.slice(
+        i * SECURE_STORE_CHUNK_SIZE,
+        (i + 1) * SECURE_STORE_CHUNK_SIZE
+      );
+      await SecureStore.setItemAsync(`${key}__chunk_${i}`, slice);
+    }
+    await SecureStore.setItemAsync(`${key}__chunks`, String(chunkCount));
   },
-  removeItem: (key: string): Promise<void> => {
+  removeItem: async (key: string): Promise<void> => {
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(key);
       }
       return Promise.resolve();
     }
-    return SecureStore.deleteItemAsync(key);
+
+    const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (chunkCountRaw) {
+      const chunkCount = parseInt(chunkCountRaw, 10);
+      if (Number.isFinite(chunkCount) && chunkCount > 0) {
+        for (let i = 0; i < chunkCount; i++) {
+          await SecureStore.deleteItemAsync(`${key}__chunk_${i}`);
+        }
+      }
+      await SecureStore.deleteItemAsync(`${key}__chunks`);
+    }
+    await SecureStore.deleteItemAsync(key);
   },
 };
 

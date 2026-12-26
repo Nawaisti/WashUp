@@ -134,10 +134,13 @@ export default function HomeScreen() {
     orders[0] ||
     ORDERS_DATA[0];
 
-  // Handler saat kartu layanan diklik
+  // Handler saat kartu layanan diklik (teruskan serviceId agar otomatis terpilih di form Pesanan)
   const handleServicePress = (service: Service) => {
     triggerLightHaptic();
-    router.push('/(tabs)/orders' as any);
+    router.push({
+      pathname: '/(tabs)/orders',
+      params: { serviceId: service.id },
+    } as any);
   };
 
   // Handler saat tombol Pesan Sekarang di banner diklik

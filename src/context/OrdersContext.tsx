@@ -73,6 +73,9 @@ function mapCloudRowToOrder(row: CloudLaundryOrderRow): Order {
     address: row.address ?? undefined,
     paymentMethod: row.payment_method ?? 'WashPay',
     createdAt: row.created_at,
+    pickupLatitude: typeof row.pickup_latitude === 'number' ? row.pickup_latitude : undefined,
+    pickupLongitude: typeof row.pickup_longitude === 'number' ? row.pickup_longitude : undefined,
+    photoUri: row.photo_uri ?? undefined,
   };
 }
 
@@ -179,27 +182,50 @@ export const OrdersProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCloudOrders((prev) => [optimisticOrder, ...prev]);
 
         try {
-          const { data, error } = await supabase
+          const basePayload = {
+            user_id: user.id,
+            order_code: newOrderCode,
+            customer_name: input.customerName,
+            service: input.service,
+            date: formattedDate,
+            amount: input.amount,
+            unit: input.unit,
+            price: input.price,
+            status: 'Diproses' as OrderStatus,
+            notes: input.notes ?? null,
+            progress_step: 1,
+            address: input.address,
+            payment_method: input.paymentMethod,
+          };
+
+          const extendedPayload = {
+            ...basePayload,
+            pickup_latitude: input.pickupLatitude ?? null,
+            pickup_longitude: input.pickupLongitude ?? null,
+            photo_uri: input.photoUri ?? null,
+          };
+
+          let { data, error } = await supabase
             .from('laundry_orders')
-            .insert([
-              {
-                user_id: user.id,
-                order_code: newOrderCode,
-                customer_name: input.customerName,
-                service: input.service,
-                date: formattedDate,
-                amount: input.amount,
-                unit: input.unit,
-                price: input.price,
-                status: 'Diproses',
-                notes: input.notes ?? null,
-                progress_step: 1,
-                address: input.address,
-                payment_method: input.paymentMethod,
-              },
-            ])
+            .insert([extendedPayload])
             .select()
             .single();
+
+          // Fallback aman jika tabel cloud belum menjalankan migrasi kolom Modul 5
+          if (
+            error &&
+            (error.code === 'PGRST204' ||
+              error.message.toLowerCase().includes('column') ||
+              error.message.toLowerCase().includes('schema cache'))
+          ) {
+            const retryRes = await supabase
+              .from('laundry_orders')
+              .insert([basePayload])
+              .select()
+              .single();
+            data = retryRes.data;
+            error = retryRes.error;
+          }
 
           if (error) {
             // Rollback Optimistic UI pada cloudOrders, simpan ke state lokal sesi ini saja (tanpa mutasi global ORDERS_DATA)
